@@ -73,6 +73,18 @@ the one exception: it is derived by the receiving server, not sent by Arc):
   - Users disable it on the CLI side with `DO_NOT_TRACK=1` or `send_installation_id = false` in `~/.arcli/config.toml`; disabling Arc telemetry on the node also stops it
   - Omitted entirely when no CLI installation was seen
 
+### Optional features
+
+From Arc 27.01.1, the report says which optional features the node runs. These are configuration switches only: no table names, paths, endpoints, regions or counts.
+
+- **features.iceberg**: the [Apache Iceberg export](/arc/integrations/apache-iceberg/)
+  - `configured`: whether `iceberg.enabled` is on
+  - `export_started`: whether the export started on this node. A configured export does not start when a cold tier it must track is unavailable
+  - `glue`: whether publishing to AWS Glue is configured (`iceberg.glue.enabled`). Glue is updated only while the export runs
+  - `rest_catalog`: whether it serves Arc's Iceberg REST catalog (`iceberg.rest_catalog_enabled`)
+  - `layout`: `warehouse` or `colocated` (`iceberg.layout`), sent only when the export is configured
+  - `cluster_node`: whether the node joined a cluster. Every node of a cluster reports the same configuration, and one of them publishes
+
 ### Example payload
 
 ```json
@@ -104,6 +116,16 @@ the one exception: it is derived by the receiving server, not sent by Arc):
         { "id": "0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f", "version": "26.09.1", "last_seen": "2024-01-20T09:58:12Z" }
       ]
     }
+  },
+  "features": {
+    "iceberg": {
+      "configured": true,
+      "export_started": true,
+      "glue": true,
+      "rest_catalog": false,
+      "layout": "warehouse",
+      "cluster_node": false
+    }
   }
 }
 ```
@@ -119,13 +141,13 @@ Arc explicitly avoids collecting:
 - **Credentials**: No API keys, passwords, or tokens
 - **File Paths**: No directory structures or file names
 - **Performance Metrics**: No query times, throughput, or resource usage
-- **Custom Configuration**: No application-specific settings
+- **Configuration values**: No settings or their values, beyond the on/off switches and Iceberg layout listed under [Optional features](#optional-features): no table names, paths, endpoints, regions or credentials
 
 ## How it works
 
 ### Telemetry schedule
 
-1. **First Transmission**: right after Arc starts
+1. **First Transmission**: once Arc has started. From 27.01.1 that is after the Iceberg export is set up, a few seconds into startup, so the first report says whether it started; a node that exits on a configuration error before then sends nothing
 2. **Subsequent Transmissions**: Every 24 hours (`telemetry.interval_seconds`)
 3. **Shutdown**: one final report if CLI installations were seen since the last one (best effort, 5 s timeout), so nodes restarted more often than the interval still report them
 4. **Primary Worker Only**: Only the primary worker process sends telemetry (multi-worker deployments send one report)
@@ -271,7 +293,7 @@ Arc's telemetry is designed with privacy as a priority:
 
 - **Anonymous**: Not linked to any individual. Addresses are truncated to a
   subnet before storage, so no report is tied to a specific machine
-- **Minimal**: Only essential system characteristics
+- **Minimal**: Only essential system characteristics, and which optional features are switched on
 - **Transparent**: Full disclosure of what is collected
 - **Optional**: Easy opt-out with no functionality loss
 - **No Tracking**: No cookies, fingerprinting, or cross-site tracking
