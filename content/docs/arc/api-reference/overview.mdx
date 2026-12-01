@@ -45,8 +45,10 @@ curl "http://localhost:8000/write?db=mydb&p=$ARC_TOKEN" -d 'cpu,host=server01 us
 
 - `GET /health` - Health check
 - `GET /ready` - Readiness probe
-- `GET /metrics` - Prometheus metrics
+- `GET /ready/write` - Write-pool readiness probe
 - `GET /api/v1/auth/verify` - Token verification
+
+**Not public from Arc 27.01.1:** `GET /metrics` and the `GET /api/v1/metrics*` endpoints need a valid token (any token, read-only included) while auth is on, unless `auth.metrics_public = true`. Versions before 27.01.1 serve them without a token.
 
 ## Quick examples
 
@@ -85,7 +87,7 @@ response = requests.post(
 curl -X POST http://localhost:8000/api/v1/query \
   -H "Authorization: Bearer $ARC_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"sql": "SELECT * FROM default.cpu LIMIT 10", "format": "json"}'
+  -d '{"sql": "SELECT * FROM default.cpu LIMIT 10"}'
 ```
 
 ### Query data (Apache Arrow)
@@ -111,10 +113,10 @@ arrow_table = reader.read_all()
 
 ### Query data (MessagePack)
 
-MessagePack is the best general-purpose binary format for clients: it is
-columnar, carries per-column type names, supports `SHOW` statements, and honors
-`Accept-Encoding` — noticeably faster end-to-end than JSON on large result
-sets. Arrow is faster still for raw throughput, but does not accept `SHOW` and
+MessagePack is the best general-purpose binary format for clients. It is
+columnar, supports `SHOW` statements, honors `Accept-Encoding`, and is
+noticeably faster end-to-end than JSON on large result sets. Its per-column
+`types` are the same names the JSON response carries (v27.01.1+). Arrow is faster still for raw throughput, but does not accept `SHOW` and
 has no response compression.
 
 ```python
@@ -168,7 +170,8 @@ reading it still has to check for one.
 
 #### Type vocabulary
 
-The `types` values are a stable contract. Scalars are
+The `types` values, in this response and in the JSON response (v27.01.1+),
+are a stable contract. Scalars are
 `bool`, `int8`/`int16`/`int32`/`int64`, `uint8`/`uint16`/`uint32`/`uint64`,
 `float32`/`float64`, `utf8`, `large_utf8`, `binary`, `large_binary`, `date32`,
 and `null`. Timestamps carry their unit, e.g. `timestamp[us]`.
@@ -182,7 +185,7 @@ Three values tell you a column is **not** natively typed on the wire:
   arrives here). Never bind to the text after the prefix; it is diagnostic.
 
 `SUM(int_col)` and other decimal-producing aggregates are normalized to
-`int64` (scale 0) or `float64` (scaled), matching the Arrow endpoint — the
+`int64` (scale 0) or `float64` (scaled), matching the Arrow endpoint's default — the
 values are numbers, not strings.
 
 ### Health check
@@ -224,13 +227,17 @@ Kubernetes readiness probe.
 
 ### GET /metrics
 
-Prometheus-format metrics.
+Prometheus-format metrics. From Arc 27.01.1 it needs a valid token while auth is on, as does every `/api/v1/metrics*` endpoint below; see [Monitoring](/arc/operations/monitoring/#scrape-configuration).
 
 **Response:** `text/plain` (Prometheus format)
 
+```bash
+curl -H "Authorization: Bearer $ARC_TOKEN" http://localhost:8000/metrics
+```
+
 Or request JSON:
 ```bash
-curl -H "Accept: application/json" http://localhost:8000/metrics
+curl -H "Authorization: Bearer $ARC_TOKEN" -H "Accept: application/json" http://localhost:8000/metrics
 ```
 
 ### GET /api/v1/metrics
@@ -540,25 +547,27 @@ is answered `400`. The same limit applies to `/api/v1/query/arrow`,
 **Request:**
 ```json
 {
-  "sql": "SELECT * FROM default.cpu LIMIT 10",
-  "format": "json"
+  "sql": "SELECT * FROM default.cpu LIMIT 10"
 }
 ```
 
 **Response:**
 ```json
 {
+  "success": true,
   "columns": ["time", "host", "usage"],
-  "types": ["TIMESTAMP", "VARCHAR", "DOUBLE"],
+  "types": ["timestamp[us]", "utf8", "float64"],
   "data": [
-    [1697472000000, "server01", 45.2],
-    [1697472001000, "server02", 67.8]
+    ["2023-10-16T16:00:00Z", "server01", 45.2],
+    ["2023-10-16T16:00:01Z", "server02", 67.8]
   ],
   "row_count": 2,
-  "execution_time_ms": 12
+  "execution_time_ms": 12,
+  "timestamp": "2023-10-16T16:00:02Z"
 }
 ```
 
+`data` is an array of rows.
 
 **Stream completion fields (JSON):**
 
@@ -588,6 +597,39 @@ authenticated token, so `rows_capped` and `row_cap` never appear on an OSS
 deployment. Client libraries should still handle them, so the same code
 behaves correctly against an Enterprise server.
 
+#### Column types (v27.01.1+)
+
+`types` gives one type name per column, parallel to `columns`. The names are
+the ones the MessagePack response carries for the same query;
+[Type vocabulary](#type-vocabulary) lists them all.
+
+A name describes the column, not the JSON token its values are written as:
+
+| Type name | JSON value |
+|---|---|
+| `int8` … `int64`, `uint8` … `uint64` | number. An `int64` or `uint64` above `2^53` loses precision in a client that reads every number as a double. |
+| `float32`, `float64` | number. NaN and ±Infinity are `null`, since JSON has no literal for them. |
+| `bool` | `true` / `false` |
+| `timestamp[s]`, `timestamp[ms]`, `timestamp[us]`, `timestamp[ns]` | RFC 3339 string in UTC. The fraction drops trailing zeros and is left out when zero, so parse it as RFC 3339, not with a fixed-width format. |
+| `date32` | RFC 3339 string: the day at `T00:00:00Z` |
+| `binary`, `large_binary` | base64 string |
+| `utf8`, `large_utf8`, `string_encoded`, `list`, `struct`, `map`, `unknown:…` | string |
+| `null` | always `null` |
+
+Any value can be `null`. A timestamp or date with a year outside 0–9999 (such
+as DuckDB's `infinity`) is written with more digits than RFC 3339 allows.
+
+- **Decimals:** Arc converts decimals before naming them, so `types` agrees
+  with the values: `SUM()` of an integer column is `int64`, and a scaled
+  decimal is `float64`.
+- **No files:** a query on a measurement with no files answers
+  `"columns": [], "types": []`, and so does a misspelled measurement name. A query that matches no rows still names its
+  columns and their types, with `"data": []`.
+- **SHOW** statements (`SHOW DATABASES`, `SHOW TABLES`) carry `types` too.
+- **Treat it as optional.** It is absent on an error response, from a server
+  older than v27.01.1 (on a cluster, until every node is upgraded), and when
+  Arc answers over a connection that cannot open an Arrow stream. A response
+  that fails part way still has it, with `"truncated": true`.
 
 ### POST /api/v1/query/arrow
 
@@ -633,7 +675,8 @@ same-host consumers (they trade CPU for wire bytes):
 | `x-arc-arrow-dictionary: true` | Dictionary-encode low-cardinality string columns (adaptive, first-batch analysis). Columns arrive as standard Arrow dictionary arrays — pyarrow, polars, and pandas read them transparently. |
 | `x-arc-arrow-compression: zstd` (or `lz4`) | Arrow IPC buffer compression, decompressed natively by Arrow clients. |
 
-Combined, these halved wire size on a 500M-row benchmark (39 → 19.4 bytes/row).
+Combined, the two encodings roughly halve the bytes on the wire; the measurements are in
+the [Arc 26.09.1 release post](https://basekick.net/blog/arc-release-26-09-1).
 
 ### Response compression (v26.09.1+)
 
@@ -645,7 +688,9 @@ automatically. HTTP libraries decode only the encodings they support. Python `re
 handles gzip out of the box but zstd only with `pip install "urllib3[zstd]"`;
 without it, a hand-set `Accept-Encoding: zstd` hands the compressed bytes to
 your parser (`msgpack` fails with `ExtraData`). With it installed, leave the
-header alone: `requests` offers zstd itself and decodes the response. Typical savings: JSON −68%, msgpack −38% on large results.
+header alone: `requests` offers zstd itself and decodes the response.
+Large results shrink substantially; the
+[Arc 26.09.1 release post](https://basekick.net/blog/arc-release-26-09-1) measures a large JSON result.
 Clients that omit the header get identical responses to previous versions.
 
 ### Request compression
@@ -675,6 +720,9 @@ List all measurements across databases.
 ### GET /api/v1/query/:measurement
 
 Query a specific measurement directly.
+
+The response has the same shape as [`POST /api/v1/query`](#post-apiv1query),
+including `types` (v27.01.1+).
 
 ---
 
@@ -841,12 +889,21 @@ List files eligible for compaction.
 Manually trigger a compaction cycle. Filters are query parameters, not a
 body: `tier` (comma-separated, defaults to every enabled tier), `database`,
 and `measurement` (v26.09.2+, requires `database`). Returns `409` while a
-cycle is already running.
+cycle is already running. Returns `503` with `"stopping": true` while Arc is
+shutting down (v27.01.1+), and, in cluster mode, `503` with `lease_holder`
+from a node that does not hold the compaction lease.
 
 ```bash
 curl -X POST "http://localhost:8000/api/v1/compaction/trigger?database=default&measurement=cpu" \
   -H "Authorization: Bearer $ARC_TOKEN"
 ```
+
+The answer carries `cycle_id` and, from v27.01.1, `boot_id`: cycle ids
+restart at 1 with each process, so keep both and send `boot_id` back when
+you look the cycle up. `wait=<duration>` (v27.01.1+, for example `5m`, at
+most 10 minutes) answers when the cycle ends: `200` with its record, or `202`
+with `"status": "running"` when the wait runs out (`"unknown"` if Arc starts
+shutting down). See [Wait for the cycle to finish](/arc/advanced/compaction/#wait-for-the-cycle-to-finish).
 
 ### GET /api/v1/compaction/jobs
 
@@ -856,8 +913,10 @@ Attempts in flight: `active_jobs`, `unit: "attempts"`, and an always-empty
 ### GET /api/v1/compaction/history
 
 Job history, one record per **attempt**. Query parameters: `limit` (default 10,
-capped at 100; ignored before v27.01.1) and `cycle_id` to filter to one cycle.
-Records carry `cycle_id` and `attempt_depth`, the adaptive-splitter level.
+capped at 100; ignored before v27.01.1), `cycle_id` to filter to one cycle,
+and `boot_id` (v27.01.1+): with `cycle_id`, a `boot_id` that is not this
+process's returns no jobs and `"boot_id_mismatch": true`. Records carry
+`cycle_id` and `attempt_depth`, the adaptive-splitter level.
 
 ### GET /api/v1/compaction/cycles
 
@@ -869,6 +928,9 @@ Carries `running_cycle_id` while a cycle runs.
 v27.01.1+. One cycle by id, including `failed_partitions` — a deduplicated map of
 partition path to failed-batch count, which is the retry list. A `404` names
 the retained window rather than claiming the cycle never ran.
+With `?boot_id=`, a `boot_id` that is not this process's answers
+`404` with `"boot_id_mismatch": true`, even when a record with that number
+exists here: it is another process's cycle.
 
 ---
 

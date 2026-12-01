@@ -3,6 +3,11 @@
   "pages": [
     "[Overview](/arc/integrations/)",
     "apache-iceberg",
+    "athena-redshift",
+    "bigquery",
+    "databricks",
+    "snowflake",
+    "trino",
     "flight-sql",
     "microsoft-fabric",
     "superset",
