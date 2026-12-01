@@ -5,6 +5,7 @@
     "docker",
     "native",
     "kubernetes",
+    "amazon-eks-terraform",
     "aws-marketplace"
   ]
 }

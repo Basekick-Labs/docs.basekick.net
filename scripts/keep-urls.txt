@@ -16,6 +16,7 @@
 /arc-enterprise/installation/aws-marketplace/
 /arc-enterprise/installation/docker/
 /arc-enterprise/installation/kubernetes/
+/arc-enterprise/installation/amazon-eks-terraform/
 /arc-enterprise/installation/native/
 /arc-enterprise/integrations/grafana/
 /arc-enterprise/integrations/influxdb-clients/
