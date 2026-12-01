@@ -329,70 +329,23 @@ When all nodes share an object-storage backend (S3, Azure Blob, MinIO), Arc Ente
 
 **Deploy 3 writers** for full HA. The load balancer routes around a failed writer, and with three of them the cluster still has a spare afterwards. 2 writers is refused by the Helm chart: the second writer is the only spare, so the first failure consumes it and no writer can be drained for a rolling upgrade. 1 writer is fine for development but has no HA, and this pattern suppresses Raft writer promotion on purpose, so losing it stops ingest until an operator restores it. Arc logs a rate-limited warning while a cluster is below three writer-role nodes.
 
-<Callout type="warn" title="The load balancer must be L7 (HTTP-aware) — a Kubernetes Service is not enough">
-A ClusterIP `Service` balances per **TCP connection**, not per HTTP request.
-Well-behaved clients (`tsm2arc`, Telegraf, most SDKs) reuse keep-alive
-connections, so a heavy writer — a bulk migration, a fat Telegraf aggregate —
-rides a handful of long-lived connections that stay pinned to whichever pods
-they first dialed. The symptom is one writer near its limits while the others
-sit idle, even though "there are 3 writers behind the Service."
+<Callout type="warn" title="Multi-writer needs an L7 load balancer to spread ingest">
+A Kubernetes `Service`, an NLB or any other TCP-level (L4) balancer balances
+per **connection**, not per HTTP request. Well-behaved clients (`tsm2arc`,
+Telegraf, most SDKs) reuse keep-alive connections, so a heavy writer — a bulk
+migration, a fat Telegraf aggregate — rides a handful of long-lived
+connections that stay pinned to whichever writers they first dialed. The
+symptom is one writer near its limits while the others sit idle.
 
-Put an **L7 load balancer** in front of the writers — an ingress controller
-(nginx, Traefik), Envoy/HAProxy, or a cloud ALB — and send all write clients
-through it. Each request is then balanced independently and write traffic
-spreads evenly across writers. Use the plain `Service` only as the backend the
-L7 layer targets, never as the client-facing endpoint of a multi-writer
-cluster.
+Writes are still correct behind an L4 balancer: every writer accepts every
+write, so routing never causes a refusal. What you lose is the throughput of
+the extra writers, and the busy one reaches its disk and memory limits first.
+To make more writers mean more ingest, put an **L7 load balancer** in front
+of them — an ingress controller, Envoy/HAProxy, or a cloud ALB — so each
+request is balanced on its own. For Kubernetes manifests (an ALB Ingress on
+EKS, request body limits), see
+[Kubernetes installation](/arc-enterprise/installation/kubernetes/#load-balancing-writers).
 </Callout>
-
-**Nothing breaks behind an L4 balancer.** Every writer accepts every write, so
-a Kubernetes `Service`, an NLB or any other TCP-level balancer is correct: no
-write is refused, duplicated or lost because of where it landed. What an L4
-balancer costs is spread. The writer that took the long-lived connections does
-most of the ingest, flushes most of the files and hits its CPU and memory
-limits first, while the extra writers add availability but little throughput.
-An L7 balancer is what makes adding writers add ingest capacity.
-
-**On Amazon EKS**, use an Application Load Balancer through the
-[AWS Load Balancer Controller](https://kubernetes-sigs.github.io/aws-load-balancer-controller/).
-With `target-type: ip` the ALB sends each request straight to a writer pod,
-balanced per request, and takes a writer out of rotation when `/ready` fails:
-
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: arc-writers
-  namespace: arc
-  annotations:
-    alb.ingress.kubernetes.io/scheme: internal
-    alb.ingress.kubernetes.io/target-type: ip
-    alb.ingress.kubernetes.io/healthcheck-path: /ready
-    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS": 443}]'
-    alb.ingress.kubernetes.io/certificate-arn: <ACM certificate ARN>
-spec:
-  ingressClassName: alb
-  rules:
-    - http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: <release>-arc-enterprise-writer
-                port:
-                  number: 8000
-```
-
-A Service of type `LoadBalancer` on EKS creates an NLB, which is L4: correct,
-but it balances connections, not requests.
-
-**With ingress-nginx**, raise its request size limit. Its default
-`proxy-body-size` is `1m`, and larger write batches get `413 Request Entity
-Too Large` from nginx before they reach Arc, whose own limit is
-`server.max_payload_size` (1 GB by default). Set
-`nginx.ingress.kubernetes.io/proxy-body-size` on the Ingress to a size that
-fits your largest batch.
 
 When a writer crashes:
 

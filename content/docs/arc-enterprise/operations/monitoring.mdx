@@ -226,7 +226,7 @@ Valid `?role=` values are `writer`, `reader`, `compactor`, `standalone`; valid `
 
 ## Failover
 
-`cluster.failover_enabled` defaults to `false` in the binary, though the Enterprise Helm chart sets it to `true`. When enabled, a primary writer that fails three health checks, 5 seconds apart, is replaced, about 15 seconds after it stopped. `cluster.failover_timeout` (default 30s) bounds the promotion itself, and `cluster.failover_cooldown` (default 60s) must pass before another failover can occur.
+`cluster.failover_enabled` defaults to `false` in the binary, though the Enterprise Helm chart sets it to `true`. When enabled, Arc replaces a lost primary writer about 30 seconds after its last heartbeat at defaults: missed heartbeats, then failed health checks, then the failover manager's own confirmation. `cluster.failover_timeout` (default 30s) bounds the promotion itself, and `cluster.failover_cooldown` (default 60s) must pass before another failover can occur.
 
 Watch for failover through node state transitions at `GET /api/v1/cluster/nodes`, and alert on a writer sitting in `unhealthy` or `dead`:
 
@@ -235,11 +235,9 @@ probe_success{job="arc-writer",path="/ready"} == 0 for 2m
 ```
 
 <Callout type="warn" title="Node drains: the Enterprise chart's PodDisruptionBudgets">
-A three-writer cluster keeps its Raft quorum with two writers, so a node drain or a cluster upgrade that evicts two writers at once would **stall the Raft log**. Since 27.01.1 the `arc-enterprise` chart creates a PodDisruptionBudget for each role (`podDisruptionBudget.*`), so evictions take one writer at a time. The chart also rejects `writer.replicas: 2`, because a two-node Raft group has no failure tolerance.
+A three-writer cluster keeps its Raft quorum with two writers, so a drain that evicted two writers at once would **stall the Raft log**. Since 27.01.1 the `arc-enterprise` chart creates a PodDisruptionBudget per role, so a drain evicts one writer at a time; it also rejects `writer.replicas: 2`, because a two-node Raft group has no failure tolerance.
 
-**Do not add your own PDB for Arc's pods.** Earlier versions of this page advised one. A pod selected by two budgets cannot be evicted at all, so the chart refuses to install or upgrade next to one; delete it first.
-
-A budget is not enough on its own. A restarted writer reports Ready before it is a Raft voter again, so drain one node at a time and check `raft.membership.voting_servers` on the Raft leader between drains. The procedure is in the chart README's "Node drains and PodDisruptionBudgets" section.
+Do not add your own PDB for Arc's pods, as earlier versions of this page advised: a pod selected by two budgets cannot be evicted. For the drain procedure, see [High availability (EKS)](/arc-enterprise/installation/kubernetes/#high-availability-eks).
 </Callout>
 
 ## Deployment notes
