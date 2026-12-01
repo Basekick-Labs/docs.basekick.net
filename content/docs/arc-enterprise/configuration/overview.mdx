@@ -35,6 +35,12 @@ file_path = "/etc/arc/license.json"   # or ARC_LICENSE_FILE_PATH
 
 The file is verified from disk against Arc's pinned public key — no network calls of any kind. `file_path` wins over `key`; a rejected file means OSS mode (never a silent fallback to online licensing). Keep the file readable only by the Arc user (`0600`).
 
+**On Kubernetes** (the `arc-enterprise` chart, 27.01.1+), put the file in a Secret and pass `license.file.existingSecret`. Alternatively, pass the file with `--set-file license.file.content=./arc-license.json` and the chart creates the Secret. In both cases the chart:
+- mounts the file read-only at `/etc/arc/license` on every Arc pod, with mode `0440`, readable through the pod's `fsGroup`;
+- sets `ARC_LICENSE_FILE_PATH`.
+
+The file must be a site license, since a machine-bound file cannot verify on pods. Check that it loaded: `GET /health` should show `"license": {"status": "active", "source": "file", ...}`.
+
 ## Scheduled edge sync (planned for 27.01.1)
 
 Network spokes configured with `edge_sync.spoke.enabled = true` also start a
