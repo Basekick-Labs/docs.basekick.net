@@ -4,6 +4,7 @@
     "[Overview](/arc-enterprise/integrations/)",
     "mqtt",
     "node-red",
+    "terraform",
     "grafana",
     "telegraf",
     "opcua",

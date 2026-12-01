@@ -1,0 +1,208 @@
+---
+title: "Terraform and OpenTofu"
+description: "Manage Arc Enterprise as code with the basekick-labs/arc provider: RBAC organizations, teams and roles, tiering and governance policies, and which node to target on shared-storage and local-storage clusters."
+---
+
+The `basekick-labs/arc` provider manages a running Arc as code, from Terraform or OpenTofu. On Arc Enterprise it covers RBAC, tiered-storage policies and query governance, on top of the databases, tokens, retention policies and continuous queries it manages on any Arc. It configures the server over its HTTP API; it does not deploy Arc. Use the [Helm chart, packages or images](/arc-enterprise/installation/) for that.
+
+| Resource | What it manages | License feature |
+|---|---|---|
+| `arc_database` | A database. Destroying it deletes its data, so the provider refuses unless `force_destroy = true`. | none |
+| `arc_token` | An API token. The secret is in `value`. | none |
+| `arc_retention_policy` | Deletes data older than a number of days. | `retention_scheduler` to run on a schedule |
+| `arc_continuous_query` | Runs SQL on a schedule into another measurement. | `cq_scheduler` to run on a schedule |
+| `arc_organization`, `arc_team`, `arc_role`, `arc_measurement_permission` | [RBAC](/arc-enterprise/security/rbac/): who may read or write which databases and measurements. | `rbac` |
+| `arc_token_team_membership` | Puts a token in a team, so it gets the team's roles. | `rbac` |
+| `arc_tiering_policy` | Per-database [tiered storage](/arc-enterprise/data-lifecycle/tiered-storage/) settings. | `tiering` |
+| `arc_governance_policy` | Per-token query limits. | `query_governance` |
+
+Data sources: `arc_server` (mode, license, the node's role, the primary writer and Raft leader), `arc_databases`, and `arc_token` (looks a token up by name, without its secret).
+
+The [Arc OSS page](/arc/integrations/terraform/) covers the databases, tokens, retention and continuous-query resources in detail. This page covers what is specific to Enterprise: clusters, RBAC, tiering and governance.
+
+## Set up the provider
+
+```hcl
+terraform {
+  required_providers {
+    arc = {
+      source  = "basekick-labs/arc"
+      version = "~> 0.1"
+    }
+  }
+}
+
+# endpoint and token come from ARC_ENDPOINT and ARC_TOKEN.
+provider "arc" {}
+```
+
+The token must have the `admin` permission. `ca_cert_pem` trusts a private CA for Arc's TLS certificate. The other settings are described on the [Arc OSS page](/arc/integrations/terraform/#provider-settings).
+
+## Which node to point the provider at
+
+The provider talks to **one Arc node** for the whole run. Cluster nodes apply each other's changes with a short lag. If a write lands on one node and the next read lands on another, Terraform can see a resource as missing or see stale values. A token deleted through a load balancer could even look deleted while it is still valid.
+
+| Deployment | `endpoint` |
+|---|---|
+| Standalone | The node. |
+| [Shared object storage](/arc-enterprise/configuration/deployment-patterns/) | One node's own address, preferably a writer. Destroying an `arc_database` must go through the Raft leader writer; any other node is refused, and the error names the leader. |
+| [Local storage with peer replication](/arc-enterprise/configuration/deployment-patterns/) | The **primary writer**. A database with no data yet exists only there, so the provider refuses database operations on any other node. |
+
+**Do not use a load balancer that spreads requests across nodes.** Before every operation, the provider checks twice that the endpoint still reaches the node it started with, and it stops if not. A balancer that keeps one client on one node passes this check, and is safe for as long as it does that. On Kubernetes, give the provider a pod's own address: a headless Service, or `kubectl port-forward` to one pod.
+
+The `arc_server` data source reports what the node knows:
+
+```hcl
+data "arc_server" "this" {}
+
+output "arc_topology" {
+  value = {
+    mode          = data.arc_server.this.mode
+    node          = data.arc_server.this.local_node_id
+    role          = data.arc_server.this.local_role
+    primary       = data.arc_server.this.primary_writer_id
+    leader        = data.arc_server.this.leader_id
+    policy_kinds  = data.arc_server.this.seeded_policy_kinds
+  }
+}
+```
+
+## Versions
+
+| Arc | What the provider manages |
+|---|---|
+| 26.09.4 or later, standalone | Every resource. |
+| 26.09.x, cluster | Databases, tokens and RBAC. On these releases each node keeps its own retention policies, continuous queries, governance policies and tiering policies, so a change made through one node would not reach the others. The provider refuses those resources. |
+| 27.01.1 or later, cluster | Every resource, once the cluster has adopted each policy kind. `data.arc_server.seeded_policy_kinds` lists the kinds it has adopted. Until then, the provider refuses that kind and says why. |
+
+## RBAC
+
+```hcl
+resource "arc_organization" "acme" {
+  name        = "acme"
+  description = "ACME Corp"
+}
+
+resource "arc_team" "analysts" {
+  organization_id = arc_organization.acme.id
+  name            = "analysts"
+}
+
+# Read access to every database whose name starts with prod_.
+resource "arc_role" "prod_read" {
+  team_id          = arc_team.analysts.id
+  database_pattern = "prod_*"
+  permissions      = ["read"]
+}
+
+# Narrow that role to the cpu* measurements.
+resource "arc_measurement_permission" "cpu_only" {
+  role_id             = arc_role.prod_read.id
+  measurement_pattern = "cpu*"
+  permissions         = ["read"]
+}
+
+# A token whose access comes only from its teams.
+resource "arc_token" "analyst" {
+  name        = "analyst-dashboards"
+  permissions = []
+}
+
+resource "arc_token_team_membership" "analyst" {
+  token_id = arc_token.analyst.id
+  team_id  = arc_team.analysts.id
+}
+```
+
+- Organization names are unique, and so are team names within an organization. Names are case-sensitive.
+- Changing a team's organization, or a role's team, replaces it. A measurement permission has no update in Arc, so any change replaces it.
+- Deleting an organization deletes its teams, roles, measurement permissions and memberships. Deleting a team deletes everything below it.
+- Arc does not keep roles or measurement permissions unique. If a create's outcome is unknown, for example because the connection dropped, the provider stops instead of retrying and tells you what to check.
+
+See [RBAC](/arc-enterprise/security/rbac/) for how Arc combines a token's own permissions with its teams' roles.
+
+## Tiering policies
+
+```hcl
+resource "arc_tiering_policy" "metrics" {
+  database         = arc_database.metrics.name
+  hot_max_age_days = 7
+}
+
+resource "arc_tiering_policy" "realtime" {
+  database = arc_database.realtime.name
+  hot_only = true
+}
+```
+
+A policy overrides the global tiering defaults for one database. Destroying it returns the database to the defaults and touches no data. Arc must run with `tiered_storage.enabled = true` and a cold tier.
+
+If the database already has a policy, the provider will not take it over silently. It stops and prints the `terraform import` command.
+
+## Governance policies
+
+```hcl
+resource "arc_governance_policy" "grafana" {
+  token_id              = arc_token.grafana.id
+  rate_limit_per_minute = 120
+  max_rows_per_query    = 1000000
+  max_scan_duration_sec = 30
+}
+```
+
+There is one policy per token. Any limit you leave out is 0, which means unlimited. Arc must run with `governance.enabled = true`. On a cluster, the token must be a cluster token, which is always the case for tokens this provider creates. See [Query governance](/arc-enterprise/query/query-governance/).
+
+## Converting a standalone node to a cluster
+
+When a standalone node with objects in it is restarted as the first node of a cluster:
+
+- **Retention policies and continuous queries** keep their IDs. Nothing to do.
+- **RBAC organizations** get new IDs, and their teams, roles, measurement permissions and memberships are deleted. Remove the old organizations from state, import them by their new IDs, then apply to recreate everything below them:
+
+  ```bash
+  terraform state rm arc_organization.acme
+  terraform import arc_organization.acme 7
+  terraform apply
+  ```
+
+- **Tokens** created before the conversion become node-local: they exist on that node only. The provider refuses to manage a node-local token. Create a new admin token on the cluster for the provider, and replace the other tokens with new ones.
+
+## Outcomes the provider resolves for you
+
+A cluster can commit a write and still answer with an error, for example when the acknowledgement from the Raft leader is lost. The provider never blindly retries such a write:
+
+- Tokens, retention policies, continuous queries, organizations and teams have unique names. The provider looks the object up by name and adopts it. A token is then rotated, because its original secret never arrived.
+- Roles and measurement permissions are not unique, so the provider stops and tells you to check before you re-run.
+
+Refusals that changed nothing are retried until `consistency_timeout` (default `30s`) runs out. Examples are a policy kind being adopted, or a node that has not caught up with the cluster.
+
+## Import
+
+```bash
+terraform import arc_organization.acme 1
+terraform import arc_team.analysts 2
+terraform import arc_role.prod_read 3
+terraform import arc_measurement_permission.cpu_only 3/4   # <role_id>/<id>
+terraform import arc_token_team_membership.analyst 12/2    # <token_id>/<team_id>
+terraform import arc_tiering_policy.metrics metrics        # the database name
+terraform import arc_governance_policy.grafana 42          # the token ID
+```
+
+The [Arc OSS page](/arc/integrations/terraform/#import-existing-objects) covers databases, tokens, retention policies and continuous queries.
+
+## Troubleshooting
+
+| Error | Cause and fix |
+|---|---|
+| `The Arc endpoint reaches a different node` | Requests are spread across nodes. Point `endpoint` at one node. |
+| `Not the primary writer` | Local-storage cluster: point `endpoint` at the primary writer (`data.arc_server.primary_writer_id`). |
+| `This node cannot delete databases` | Shared-storage cluster: destroy databases through the Raft leader writer named in the error. |
+| `... are not cluster-wide on this Arc` | A 26.09.x cluster: upgrade every node to 27.01.1 or later. |
+| `... are not cluster-wide yet on this cluster` | The cluster has not adopted that policy kind yet. It does so once every node runs a release that supports it. |
+| `RBAC requires an enterprise license ...` | The license lacks the feature named in the message. |
+
+## Related
+
+- [Terraform and OpenTofu on Arc OSS](/arc/integrations/terraform/): databases, tokens, retention and continuous queries in detail.
+- [Deployment patterns](/arc-enterprise/configuration/deployment-patterns/): shared object storage vs local storage.
+- Provider source and issues: [Basekick-Labs/terraform-provider-arc](https://github.com/Basekick-Labs/terraform-provider-arc).

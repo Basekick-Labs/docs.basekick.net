@@ -17,6 +17,7 @@
     "influxdb-clients",
     "mqtt",
     "node-red",
+    "terraform",
     "vscode",
     "opentelemetry",
     "tle",
