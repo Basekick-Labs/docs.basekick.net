@@ -619,9 +619,10 @@ podDisruptionBudget:     # 27.01.1+: one PDB per role
 `writer.podManagementPolicy: Parallel` starts all writers together. Kubernetes
 cannot change the field on an existing StatefulSet, so the chart refuses the
 switch on an installed release and prints a migration that keeps the pods
-(`kubectl delete statefulset --cascade=orphan`, then upgrade again). Under
-`Parallel` it also refuses a scale-down that removes more than `(n-1)/2`
-writers at once.
+(`kubectl delete statefulset --cascade=orphan`, then upgrade again with every
+other value unchanged). Under `Parallel` it refuses any writer scale-down:
+the removed writers and a restarting survivor would stop together and could
+take the Raft quorum with them, so switch back to `OrderedReady` first.
 
 ### Services & telemetry
 
