@@ -1,6 +1,6 @@
 ---
 title: "Terraform and OpenTofu"
-description: "Manage Arc databases, API tokens, retention policies and continuous queries as code with the basekick-labs/arc provider for Terraform and OpenTofu, including import and secrets in state."
+description: "Manage Arc databases, API tokens, retention policies and continuous queries as code with the basekick-labs/arc provider for Terraform and OpenTofu, and import what you already run."
 ---
 
 The `basekick-labs/arc` provider manages a running Arc as code, from Terraform or OpenTofu. It configures the server over Arc's HTTP API. It does not install Arc: use the [packages, images or Helm chart](/arc/installation/) for that.
@@ -29,11 +29,11 @@ The provider works with Arc 26.09.4 and later. It is tested with Terraform 1.5 a
 
 The provider needs a token with the `admin` permission. On a new install, Arc logs its first admin token at startup, or you set it yourself with `ARC_AUTH_BOOTSTRAP_TOKEN`; see [Authentication](/arc/configuration/authentication/).
 
-Keep the token out of your configuration files. The provider reads `ARC_TOKEN` from the environment:
+Keep the token out of your configuration files. The provider reads `ARC_ENDPOINT` and `ARC_TOKEN` from the environment:
 
 ```bash
 export ARC_ENDPOINT=http://localhost:8000
-export ARC_TOKEN=<admin token>
+export ARC_TOKEN="<admin-api-token>"
 ```
 
 </Step>
@@ -55,7 +55,7 @@ terraform {
 provider "arc" {}
 ```
 
-`terraform init` (or `tofu init`) downloads the provider from the registry.
+`terraform init` (or `tofu init`) downloads the provider from the registry. Every `terraform` command on this page works the same with `tofu`.
 
 </Step>
 <Step>
@@ -96,11 +96,11 @@ Run `terraform apply`. Running `terraform plan` again shows no changes.
 | Setting | Environment variable | Default | Meaning |
 |---|---|---|---|
 | `endpoint` | `ARC_ENDPOINT` | none | Base URL of the Arc node, for example `https://arc.example.com:8000`. |
-| `token` | `ARC_TOKEN` | none | An admin token. Not needed when Arc runs with `auth.enabled = false`. |
-| `ca_cert_pem` | | none | PEM certificate to trust when Arc's TLS certificate comes from a private CA. |
-| `insecure_skip_verify` | | `false` | Skip TLS verification. For testing only. |
-| `request_timeout` | | `60s` | Bound on one HTTP request. |
-| `consistency_timeout` | | `30s` | How long to wait for Arc to settle after a write: for a refusal that changed nothing to clear, or for a change to become visible. |
+| `token` | `ARC_TOKEN` | none | An admin token. Not needed when Arc runs with `auth.enabled = false`; `arc_token` then cannot be used. |
+| `ca_cert_pem` | — | none | PEM certificate to trust when Arc's TLS certificate comes from a private CA. |
+| `insecure_skip_verify` | — | `false` | Skip TLS verification. For testing only. |
+| `request_timeout` | — | `60s` | Timeout for a single HTTP request. |
+| `consistency_timeout` | — | `30s` | How long the provider keeps retrying after a write: until a refusal that changed nothing clears, or until the change becomes visible. |
 
 When the provider starts, it checks that the endpoint answers like Arc and that the token is valid and has `admin`. It never follows redirects, so the token is only ever sent to the endpoint you configured.
 
@@ -113,11 +113,11 @@ resource "arc_database" "metrics" {
 }
 ```
 
-A name starts with a letter and contains letters, digits, `_` or `-`, at most 64 characters. Changing `name` replaces the database.
+A name starts with a letter, contains only letters, digits, `_` and `-`, and is at most 64 characters long. `system`, `internal` and `_internal` are reserved. Changing `name` replaces the database.
 
 Destroying an `arc_database` deletes every file of the database. The provider refuses unless `force_destroy = true` is in the state. To delete a database, set `force_destroy = true` and apply that first, then destroy.
 
-Arc must also allow deletes: set `delete.enabled = true` on the server. A large database can take a while to delete. The `timeouts` block raises the default limit of 10 minutes:
+Arc must also allow deletes: set [`delete.enabled = true`](/arc/data-lifecycle/delete-operations/) on the server. A large database can take a while to delete. The `timeouts` block raises the default limit of 10 minutes; like `force_destroy`, apply it before you destroy:
 
 ```hcl
 resource "arc_database" "archive" {
@@ -146,11 +146,11 @@ resource "arc_token" "telegraf" {
 
 | Attribute | Notes |
 |---|---|
-| `permissions` | Any of `read`, `write`, `delete`, `admin`. An empty set (`[]`) makes a token whose access comes only from RBAC teams (Enterprise). |
-| `expires_at` | An RFC 3339 time. Arc cannot remove an expiry, so removing it replaces the token. Use a fixed time, not `timestamp()`, which changes on every plan. |
-| `rotation_triggers` | Change any value to rotate the secret. The token keeps its ID. |
-| `value` | The secret, marked sensitive. |
-| `enabled` | False once the token was revoked. A revoke cannot be undone, so the next apply replaces a revoked token. |
+| `permissions` | Any of `read`, `write`, `delete`, `admin`. An empty set (`[]`) makes a token whose access comes only from RBAC teams ([Arc Enterprise](/arc-enterprise/security/rbac/)). |
+| `expires_at` | An RFC 3339 time, at least a minute and at most 36,500 days away. Arc cannot remove an expiry, so removing it replaces the token. Use a fixed time, not `timestamp()`, which changes on every plan. |
+| `rotation_triggers` | Change any value to rotate the secret; the token keeps its ID. Adding triggers to a token that had none does not rotate it. |
+| `value` | Read-only. The secret, marked sensitive. |
+| `enabled` | Read-only. `false` once the token has been revoked. A revoke cannot be undone, so the next apply replaces a revoked token. |
 
 <Callout type="warn" title="The secret is stored in state">
 Arc shows a token's secret only when the token is created or rotated, so the provider keeps `value` in Terraform state. Use a state backend that encrypts at rest, and restrict who can read it.
@@ -190,8 +190,8 @@ resource "arc_continuous_query" "cpu_hourly" {
     WHERE time >= {start_time} AND time < {end_time}
     GROUP BY 1, 2
   SQL
-  tag_columns = ["host"]
-  is_active   = true
+  tag_columns             = ["host"]
+  is_active               = true
 }
 ```
 
@@ -208,9 +208,9 @@ terraform import arc_retention_policy.cpu_30d 7
 terraform import arc_continuous_query.cpu_hourly 3
 ```
 
-Databases are imported by name, the others by their numeric ID. [arcli](/arcli/) lists the IDs: `arcli auth token list`, `arcli retention list`, `arcli cq list`.
+Databases are imported by name, the others by their numeric ID. [arcli](/arcli/) lists the IDs: [`arcli auth token list`](/arcli/commands/auth/), [`arcli retention list`](/arcli/commands/retention/), [`arcli cq list`](/arcli/commands/cq/).
 
-An imported token has no `value`, because Arc cannot show the secret again. Add a `rotation_triggers` value and apply to get a new one.
+An imported token has no `value`, because Arc cannot show the secret again. Importing never rotates it, even if the configuration has `rotation_triggers`. To get a new secret, change a trigger value after the import and apply.
 
 If you create something that already exists, the provider stops and prints the `terraform import` command to run instead.
 
@@ -223,9 +223,10 @@ If you create something that already exists, the provider stops and prints the `
 | `... is not available on this Arc: the API route is not registered` | The feature is off in Arc's configuration, for example `retention.enabled = false`. The error names the setting. |
 | `Refusing to delete the database` | Set `force_destroy = true`, apply, then destroy. |
 | `Deletes are disabled on this Arc` | Set `delete.enabled = true` on the server. |
+| `Authentication is disabled on this Arc` | Arc runs with `auth.enabled = false`, so it has no tokens to manage. Remove the `arc_token` resources or enable auth. |
 | `Outcome of the ... create is unknown` | Arc may have created the object, but the answer was lost. Check whether it exists, then import it or re-run apply. The provider resolves this by itself where the name is unique. |
 
-## Related
+## Next steps
 
 - [Terraform and OpenTofu on Arc Enterprise](/arc-enterprise/integrations/terraform/): RBAC, tiering, governance and clusters.
 - Provider source and issues: [Basekick-Labs/terraform-provider-arc](https://github.com/Basekick-Labs/terraform-provider-arc).

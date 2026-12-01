@@ -17,8 +17,8 @@
     "influxdb-clients",
     "mqtt",
     "node-red",
-    "terraform",
     "vscode",
+    "terraform",
     "opentelemetry",
     "tle",
     "redpanda-connect"
