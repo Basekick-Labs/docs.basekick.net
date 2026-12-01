@@ -54,7 +54,7 @@ pin the order shown, do not re-sort.
   ### arc/installation
   ```json
   // content/docs/arc/installation/meta.json
-  {"title": "Installation", "pages": ["docker", "native", "kubernetes", "amazon-eks-terraform", "aws-marketplace"]}
+  {"title": "Installation", "pages": ["docker", "native", "kubernetes", "aws-marketplace"]}
   ```
 
   ### arc/configuration
