@@ -145,7 +145,10 @@ Enabling `include_reads` logs every `GET`, `HEAD` and `OPTIONS` request. This ca
 
 ## API reference
 
-All audit endpoints require admin authentication.
+All audit endpoints require admin authentication. The examples read a token
+with the `admin` permission from `$ARC_TOKEN`; to create one, see
+[Creating tokens](/arc/configuration/authentication/#creating-tokens) and set
+`"permissions": ["admin"]`.
 
 ### Query audit logs
 
@@ -161,10 +164,10 @@ curl -H "Authorization: Bearer $ARC_TOKEN" \
 | `event_type` | string | Exact event type (e.g., `auth.failed`, `data.write`); a prefix such as `rbac` matches nothing |
 | `actor` | string | Exact actor: a token name, or `anonymous` |
 | `database` | string | Filter by database name |
-| `since` | string | Start time (RFC3339, e.g., `2026-02-01T00:00:00Z`) |
-| `until` | string | End time (RFC3339) |
+| `since` | string | Start time, inclusive (RFC3339, fractional seconds accepted, e.g., `2026-02-01T00:00:00Z`) |
+| `until` | string | End time, inclusive (RFC3339, fractional seconds accepted) |
 | `limit` | int | Maximum results (default: 100, at most 10000) |
-| `offset` | int | Pagination offset |
+| `offset` | int | Rows to skip. Approximate while Arc serves requests; see [Paging](#paging) |
 
 **Examples:**
 
@@ -198,7 +201,7 @@ curl -H "Authorization: Bearer $ARC_TOKEN" \
   "data": [
     {
       "id": 1542,
-      "timestamp": "2026-02-13T10:30:00Z",
+      "timestamp": "2026-02-13T10:30:00.482913207Z",
       "event_type": "data.write",
       "actor": "telegraf-writer",
       "method": "POST",
@@ -211,7 +214,7 @@ curl -H "Authorization: Bearer $ARC_TOKEN" \
     },
     {
       "id": 1541,
-      "timestamp": "2026-02-13T10:29:55Z",
+      "timestamp": "2026-02-13T10:29:55.107348912Z",
       "event_type": "auth.failed",
       "actor": "dashboard-reader",
       "method": "DELETE",
@@ -225,6 +228,57 @@ curl -H "Authorization: Bearer $ARC_TOKEN" \
   "count": 2
 }
 ```
+
+### Paging
+
+Results are newest first: by `timestamp`, then highest `id` first for events
+that share a timestamp. From v27.01.1 that order is the same under every
+filter; before, a query filtered on `event_type`, `actor` or `database` could
+return events that share a timestamp lowest `id` first.
+
+An HTTP request's event carries the time the request started, but it is stored
+once the request has been handled, in batches of up to 100 or once a second.
+
+`limit`/`offset` paging is approximate while Arc serves requests. An event
+stored above the current offset shifts every later offset by one, so a row
+repeats at the next page boundary. That includes a slow request's event
+stamped within the range already returned (older than its first row, newer
+than its last), which the walk then never sees.
+
+To walk the log reliably, page by timestamp (keyset paging) instead. Keep the
+same filters on every page.
+
+1. Request the first page without `until`, for example `?limit=1000`.
+2. For the next page, set `until` to the `timestamp` of the last row you got,
+   exactly as returned, URL-encoded. `until` is inclusive, so the page starts
+   with rows you already have: skip the `id`s you have seen.
+3. Stop when a page holds fewer rows than `limit` (100 when omitted; a `limit`
+   above 10000 counts as 10000). Count the rows in `data`: a page with no rows
+   has `"data": null`. A full page that brings no new `id` means every row on
+   it shares one timestamp: repeat the request with a larger `limit`; the same
+   request again returns the same page.
+
+```bash
+curl -G -H "Authorization: Bearer $ARC_TOKEN" \
+  "http://localhost:8000/api/v1/audit/logs" \
+  --data-urlencode "limit=1000" \
+  --data-urlencode "until=2026-02-13T10:29:55.107348912Z"
+```
+
+- Send the timestamp string back unchanged. It carries up to nine fractional
+  digits; parsing it into a type with less precision (a JavaScript `Date`, for
+  example) and formatting it again moves the cursor earlier and can skip rows.
+- `limit` must be larger than the number of events that share one timestamp,
+  or the cursor cannot move past them. A `limit` above 10000 is treated as
+  10000.
+- A keyset walk does not see an event stored after the walk passed that
+  event's timestamp. To catch late events and new ones, read again with
+  `since` (URL-encoded) set to the newest timestamp you saw minus a margin
+  longer than the slowest request any client sends to Arc plus a second (more
+  while Arc's database is busy). Page through that read the same way and skip
+  the `id`s you already have. An event still on its way during that read is
+  missed by it too: keep re-reading, or wait out the margin before a final
+  read.
 
 ### Get audit statistics
 
