@@ -184,7 +184,13 @@ When a standalone node with objects in it is restarted as the first node of a cl
 
 Before the first apply against the cluster:
 
-1. Create a new admin token on the cluster for the provider itself, and point `ARC_TOKEN` at it.
+1. Create a new admin token on the cluster for the provider itself, and point `ARC_TOKEN` at it. The old admin token still works on this node, so use it to create the new one:
+
+   ```bash
+   curl -X POST -H "Authorization: Bearer $ARC_TOKEN" -H "Content-Type: application/json" \
+     -d '{"name":"terraform-admin","permissions":["read","write","delete","admin"]}' \
+     "$ARC_ENDPOINT/api/v1/auth/tokens"
+   ```
 2. Remove the converted tokens and the whole RBAC tree from state, along with anything keyed on a token ID:
 
    ```bash
@@ -206,7 +212,7 @@ Before the first apply against the cluster:
    terraform import arc_organization.acme <new-org-id>
    ```
 
-5. Run `terraform apply`. It creates new cluster tokens and recreates the teams, roles, permissions, memberships and governance policies.
+5. Run `terraform apply`. It creates new cluster tokens and recreates the teams, roles, permissions, memberships and governance policies. If it stops with `governance policies are not cluster-wide yet on this cluster`, the cluster is still adopting governance policies after the old tokens went away; wait a minute and run it again.
 
 ## Writes with an unknown outcome
 
