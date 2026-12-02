@@ -1,11 +1,13 @@
 ---
 title: "Integrations"
-description: "Connect Arc Enterprise to Grafana, Superset, Telegraf, OPC UA, MQTT, Node-RED, OpenTelemetry, Redpanda Connect, VS Code, and InfluxDB clients using RBAC-scoped tokens against a cluster endpoint."
+description: "Connect Arc Enterprise to Grafana, Superset, Telegraf, OPC UA, MQTT, Node-RED, OpenTelemetry, Redpanda Connect, VS Code, Terraform and OpenTofu, and InfluxDB clients using RBAC-scoped tokens against a cluster endpoint."
 ---
 
 Every integration below works the same way against Arc Enterprise as against Arc OSS — the wire protocols are identical. Two things change in a clustered deployment.
 
 Writers and readers are different nodes, so point ingestion tools at the writer endpoint (behind an L7 load balancer if you run more than one writer) and dashboards at a reader endpoint. And each tool gets its own token, scoped by [RBAC](/arc-enterprise/security/rbac/) to the databases it needs, so a compromised dashboard credential cannot write.
+
+Terraform is the exception: point the provider at one node, never at a load balancer. See [Which node to point the provider at](/arc-enterprise/integrations/terraform/#which-node-to-point-the-provider-at).
 
 <Cards>
   <Card title="Arrow Flight SQL" href="/arc-enterprise/integrations/flight-sql/" description="Columnar queries over gRPC for ADBC clients (Python, Go, Java, R, Rust)." />
@@ -24,5 +26,6 @@ Writers and readers are different nodes, so point ingestion tools at the writer 
   <Card title="OpenTelemetry" href="/arc-enterprise/integrations/opentelemetry/" description="Traces, metrics, and logs from the OpenTelemetry Collector." />
   <Card title="Apache Superset" href="/arc-enterprise/integrations/superset/" description="The arc:// SQLAlchemy dialect for BI dashboards." />
   <Card title="VS Code" href="/arc-enterprise/integrations/vscode/" description="Browse databases, run SQL, and import CSV from the editor." />
+  <Card title="Terraform and OpenTofu" href="/arc-enterprise/integrations/terraform/" description="Manage RBAC, tiering and governance policies, tokens and databases as code. Point the provider at one node, never at a load balancer." />
   <Card title="Redpanda Connect" href="/arc-enterprise/integrations/redpanda-connect/" description="Stream from any Redpanda Connect source via the native arc output." />
 </Cards>
