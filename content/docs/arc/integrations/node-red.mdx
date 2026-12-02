@@ -170,10 +170,12 @@ The node resends a batch only when it knows Arc stored nothing:
 | `503` with `X-Arc-Ingest-Fenced`, or `X-Arc-Ingest-Refused` with any reason except `wal_not_durable` (Arc 27.01.1 and later) | Waits `Retry-After`, then resends. |
 | Connection refused, DNS failure | Backs off from 1 s to 30 s and resends. |
 | Connection reset or timeout before the request body was sent | Resends. |
-| `401` | Pauses the node for every measurement, keeps buffering, and checks the token every 60 s. Resumes once it works. |
+| `401`, or `403 Permission denied: write required` | Arc refused the token before reading the batch: it is wrong, revoked or expired, or it may not write (its own permissions, and on Arc 27.01.1 and later its RBAC teams). Pauses the node for every measurement and keeps buffering. Every 60 s it sends an empty write and resumes as soon as Arc lets it through; the refused batch is then sent again. |
+| `403 access denied: no write permission for <database>.<measurement>` (RBAC) | Fails that batch. Other measurements keep writing. |
+| `503` with `"reason": "hub_unavailable"` (Arc 27.01.1 and later) | Arc could not read its permission store and refused the batch before reading it. Backs off from 1 s to 30 s and resends. |
 | `413` | Splits the batch in two and sends the halves. A single row that is still too large fails. |
 | `400 partial write` (Arc 27.01.1 and later) | Fails the batch. Most of its rows were stored: `msg.arc.partial` is `true` and `msg.arc.dropped` says how many were not. |
-| Anything else: other `400`s, `403`, `500`, `502`, `504`, a reset or timeout after the body was sent, `503` with `wal_not_durable`, any `503` from Arc before 27.01.1 | Fails the batch's messages. Never resends. |
+| Anything else: other `400`s, other `403`s, `500`, `502`, `504`, a reset or timeout after the body was sent, `503` with `wal_not_durable`, any `503` from Arc before 27.01.1 | Fails the batch's messages. Never resends. |
 
 Arc releases before 27.01.1 do not mark a refused write, so a server-side failure cannot be told apart from one that was stored. On those releases every server-side failure goes to Catch.
 
@@ -249,7 +251,7 @@ Use an `https://` URL on the server node. The **TLS** field then appears: add a 
 
 ### The node shows "auth failed, paused"
 
-Arc answered `401`. The node keeps buffering and checks the token every 60 s; fix the token in Arc or in the server node. A `403`, where the token is valid but lacks `write`, is not paused: every batch fails until the token is fixed.
+Arc refused the token: `401` (wrong, revoked or expired) or `403 Permission denied: write required` (valid, but it may not write). The node keeps buffering and every 60 s sends an empty write to see whether Arc now accepts the token. It resumes on its own once Arc does: fix the token in Arc, or enter a working one in the server node. On Arc 27.01.1 and later a token can get `write` from an RBAC team; granting it there is enough, even when **Test connection** does not list `write`.
 
 ### Values are empty in Arc
 
