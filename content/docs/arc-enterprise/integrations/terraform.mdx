@@ -52,8 +52,8 @@ The provider talks to **one Arc node** for the whole run. Cluster nodes apply ea
 | Deployment | `endpoint` |
 |---|---|
 | Standalone | The node. |
-| [Shared object storage, multi-writer](/arc-enterprise/configuration/deployment-patterns/#pattern-a-shared-object-storage) (`cluster.shared_storage_mode = true`) | One node's own address, preferably a writer. Destroying an `arc_database` must go through the Raft leader writer; another node is refused, and the error names the leader. |
-| Any cluster with a designated primary writer: [local storage with peer replication](/arc-enterprise/configuration/deployment-patterns/#pattern-b-local-storage-with-peer-replication), or a single-writer shared bucket | The **primary writer**. With local storage, a database that holds no data yet exists only there. The provider refuses database operations on any other node. |
+| [Shared object storage, multi-writer](/arc-enterprise/configuration/deployment-patterns/#pattern-a-shared-object-storage) (`cluster.shared_storage_mode = true`) | One node's own address, preferably a writer. On Arc 26.09.x, destroying an `arc_database` must go through the Raft leader writer; another node is refused, and the error names the leader. Arc 27.01.1 forwards the delete to the leader from any node. |
+| Any cluster with a designated primary writer: [local storage with peer replication](/arc-enterprise/configuration/deployment-patterns/#pattern-b-local-storage-with-peer-replication), or a single-writer shared bucket | The **primary writer**. Provider 0.1.0 refuses database operations on any other node. That is required on Arc 26.09.x, where a database that holds no data yet exists only on the primary and deletes are not forwarded. Arc 27.01.1 fixes both, and relaxing the rule there is tracked in [terraform-provider-arc#8](https://github.com/Basekick-Labs/terraform-provider-arc/issues/8). After a failover, point `endpoint` at the new primary. |
 
 <Callout type="warn" title="Do not use a load balancer that spreads requests">
 Through such a balancer, a token deleted on one node can still look present, or a token you just created can look missing, depending on which node answers. Before every resource operation, the provider checks that the endpoint still reaches the node it started with, and stops if not. A balancer that keeps one client on one node passes this check, and is safe for as long as it keeps doing so. On Kubernetes, give the provider one pod's own address: a headless Service name, or `kubectl port-forward` to one pod.
@@ -243,7 +243,7 @@ The [Arc OSS page](/arc/integrations/terraform/#import-existing-objects) covers 
 |---|---|
 | `The Arc endpoint reaches a different node` | Requests are spread across nodes. Point `endpoint` at one node. |
 | `Not the primary writer` | The cluster has a designated primary writer: point `endpoint` at it (`data.arc_server.this.primary_writer_id`). |
-| `This node cannot delete databases` | Shared-storage cluster: destroy databases through the Raft leader writer named in the error. |
+| `This node cannot delete databases` | Shared-storage cluster on Arc 26.09.x: destroy databases through the Raft leader writer named in the error. Arc 27.01.1 forwards the delete itself. |
 | `... are not cluster-wide on this Arc` | A 26.09.x cluster: upgrade every node to 27.01.1 or later. |
 | `... are not cluster-wide yet on this cluster` | The cluster has not adopted that policy kind yet. It does once every node runs a release that supports it. |
 | `Node-local token` | The token predates the node joining a cluster. See [Convert a standalone node to a cluster](#convert-a-standalone-node-to-a-cluster). |
