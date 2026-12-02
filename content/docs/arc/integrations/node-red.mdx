@@ -251,7 +251,7 @@ Use an `https://` URL on the server node. The **TLS** field then appears: add a 
 
 ### The node shows "auth failed, paused"
 
-Arc refused the token: `401` (wrong, revoked or expired) or `403 Permission denied: write required` (valid, but it may not write). The node keeps buffering and every 60 s sends an empty write to see whether Arc now accepts the token. Fix the token in Arc (its permissions, or on Arc 27.01.1 and later the roles of its RBAC team) and the node resumes on its own at the next check, sending the held rows; granting `write` through a team is enough even when **Test connection** does not list `write`. Entering a different token in the server node redeploys the flow instead: rows still held then fail to Catch, as at any redeploy.
+Arc refused the token: `401` (wrong, revoked or expired) or `403 Permission denied: write required` (valid, but it may not write). The node keeps buffering and every 60 s sends an empty write to see whether Arc now accepts the token. Fix the token in Arc (its permissions, or on Arc 27.01.1 and later the roles of its RBAC team) and the node resumes on its own at the next check (on Arc 27.01.1 a team grant may take one more), sending the held rows; granting `write` through a team is enough even when **Test connection** does not list `write`. Entering a different token in the server node redeploys the flow instead: rows still held then fail to Catch, as at any redeploy.
 
 ### Values are empty in Arc
 
