@@ -269,7 +269,7 @@ On Arc 27.01.1 and later, when an expired licence reaches grace days 7–14, Arc
 ### RBAC tokens
 
 - **Test connection** reads only the token's own permission list. A write-only token shows `Token permissions: write (missing read)`, which is expected on a server node used only by arc write. A token whose rights come only from RBAC, created with `--no-permissions`, shows `Token permissions: unknown (missing write and read)`; on Arc 27.01.1 and later the flow can still write if its role allows it, while Arc 26.09.x refuses such a token at the door.
-- On Arc 27.01.1 and later, a token in a team may write only what its teams' roles grant, whatever its own list says. A token none of whose roles grants `write` anywhere is refused before the batch is read (`403 Permission denied: write required`): the node pauses, and resumes at the next check after a role grants `write`. A token allowed to write some databases but not this one gets `403 access denied: no write permission for <database>.<measurement>`: that batch fails to Catch, the node does not pause, and other measurements keep writing.
+- On Arc 27.01.1 and later, a token in a team may write only what its teams' roles grant, whatever its own list says, unless that list has `admin`. A token none of whose roles grants `write` anywhere is refused before the batch is read (`403 Permission denied: write required`): the node pauses, and resumes at the next check after a role grants `write`, or the one after, since Arc can cache RBAC decisions for up to 30 s on some grant paths. A token allowed to write some databases but not this one gets `403 access denied: no write permission for <database>.<measurement>`: that batch fails to Catch, the node does not pause, and other measurements keep writing.
 
 ## Troubleshooting
 
@@ -285,7 +285,7 @@ On Arc 27.01.1 and later, when an expired licence reaches grace days 7–14, Arc
 
 ### The node shows "auth failed, paused"
 
-Arc refused the token: `401` (wrong, revoked or expired) or `403 Permission denied: write required` (valid, but it may not write). The node keeps buffering and every 60 s sends an empty write to see whether Arc now accepts the token. It resumes on its own once Arc does: fix the token in Arc, or enter a working one in the server node. On Arc 27.01.1 and later a token can get `write` from an RBAC team; granting it there is enough, even when **Test connection** does not list `write`.
+Arc refused the token: `401` (wrong, revoked or expired) or `403 Permission denied: write required` (valid, but it may not write). The node keeps buffering and every 60 s sends an empty write to see whether Arc now accepts the token. Fix the token in Arc (its permissions, or on Arc 27.01.1 and later the roles of its RBAC team) and the node resumes on its own at the next check, sending the held rows; granting `write` through a team is enough even when **Test connection** does not list `write`. Entering a different token in the server node redeploys the flow instead: rows still held then fail to Catch, as at any redeploy.
 
 ### Values are empty in Arc
 
