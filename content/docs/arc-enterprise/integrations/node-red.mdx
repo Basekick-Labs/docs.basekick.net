@@ -168,7 +168,7 @@ A message with an invalid name fails at once and is never sent, so it cannot hol
 
 The node calls `done()` for a message once Arc has answered `204` for every one of its rows, so a **Complete** node fires when Arc has acknowledged the data, up to one flush interval later. How durable an acknowledged row is depends on Arc: with the [write-ahead log](/arc-enterprise/advanced/wal/) off, which is the default, Arc holds rows in memory for up to `ingest.max_buffer_age_ms` before writing Parquet.
 
-A message that could not be written goes to **Catch** nodes with its payload untouched and `msg.arc` describing why: `reason`, `status`, `database`, `measurement` and `written`, the number of the message's rows Arc already has.
+A message that could not be written goes to **Catch** nodes with its payload untouched and `msg.arc` describing why: `reason`, `status`, `database`, `measurement` and `written`: the message's first rows, which Arc already has. No row of a failed message is sent after it fails.
 
 The node resends a batch only when it knows Arc stored nothing:
 
@@ -188,7 +188,7 @@ The node resends a batch only when it knows Arc stored nothing:
 Arc releases before 27.01.1 do not mark a refused write, so a server-side failure cannot be told apart from one that was stored. On those releases every server-side failure goes to Catch.
 
 <Callout type="info" title="Rows are never written twice by the node">
-The node never sends the same batch twice. A flow that resends failed messages from a Catch node can duplicate rows; use `msg.arc.written` to skip the rows Arc already has.
+The node never sends the same batch twice. A flow that resends failed messages from a Catch node can duplicate rows; skip the first `msg.arc.written` rows. That count is a lower bound: after a failure that says Arc may have stored the batch (a timeout after sending, or any server error before Arc 27.01.1), or when a batch was already on its way as the message was dropped or the flow stopped, Arc can hold more.
 </Callout>
 
 With **Output one message per batch sent** checked, the node gets an output that emits `{database, measurement, rows, status, reason, durationMs, action}` for every batch, for monitoring.
