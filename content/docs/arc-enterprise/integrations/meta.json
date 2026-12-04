@@ -19,6 +19,7 @@
     "microsoft-fabric",
     "superset",
     "vscode",
+    "terraform",
     "redpanda-connect"
   ]
 }

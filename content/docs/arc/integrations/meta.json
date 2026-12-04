@@ -18,6 +18,7 @@
     "mqtt",
     "node-red",
     "vscode",
+    "terraform",
     "opentelemetry",
     "prometheus-remote-write",
     "tle",

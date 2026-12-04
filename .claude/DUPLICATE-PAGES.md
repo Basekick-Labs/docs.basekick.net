@@ -1,6 +1,6 @@
 # OSS / Enterprise near-duplicate pages
 
-32 pages exist in both trees. Descriptions must name the product and
+33 pages exist in both trees. Descriptions must name the product and
 describe what differs - never be interchangeable. Diff size shown is
 changed lines out of the total, measured at migration time.
 
@@ -28,6 +28,7 @@ integrations/opentelemetry.md              785      783      42
 integrations/redpanda-connect.md           491      491      10
 integrations/superset.md                   493      493      8
 integrations/telegraf.md                   580      579      21
+integrations/terraform.mdx                 232      250      306  (added 2026-12-01)
 integrations/vscode.md                     605      605      10
 operations/profiling.md                    243      243      0
 operations/telemetry.md                    250      250      0
