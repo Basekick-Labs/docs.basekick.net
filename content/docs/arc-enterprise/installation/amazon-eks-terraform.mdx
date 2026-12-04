@@ -1,0 +1,90 @@
+---
+title: "Amazon EKS with Terraform"
+description: "Deploy an Arc Enterprise cluster on Amazon EKS with the basekick-labs/arc/aws Terraform module: S3 shared storage with Pod Identity or IRSA, or local EBS storage with peer replication."
+---
+
+The [`basekick-labs/arc/aws`](https://github.com/Basekick-Labs/terraform-aws-arc) module deploys Arc Enterprise into an existing Amazon EKS cluster with Terraform or OpenTofu. It installs the `arc-enterprise` Helm chart and creates what the chart needs on the AWS side, in either [deployment pattern](/arc-enterprise/configuration/deployment-patterns/):
+
+| `storage_mode` | Pattern | What the module creates |
+|---|---|---|
+| `"s3"` | Shared object storage | An S3 bucket (encrypted, TLS only, public access blocked), and an IAM role for Arc's pods through EKS Pod Identity or IRSA. By default every writer takes writes. |
+| `"local"` | Local storage with peer replication | Nothing in AWS beyond the volumes: each node keeps its data on its own encrypted gp3 EBS volume and replicates files to the others. |
+
+In both patterns the module also creates the namespace, the ServiceAccount, Secrets for the license key, the admin token and the cluster secret, a gp3 StorageClass, and scheduling rules that keep pods of a role on different nodes, preferring different zones.
+
+<Callout type="info" title="Versions">
+The module needs Arc 27.01.1 or later and an Arc Enterprise license. It installs the published `arc-enterprise` chart from `oci://ghcr.io/basekick-labs/charts`. It is tested on Amazon EKS 1.33 with Terraform 1.17, and validated with OpenTofu 1.13.
+</Callout>
+
+## Prerequisites
+
+- **An EKS cluster with the EBS CSI driver** add-on (`aws-ebs-csi-driver`) and its IAM role. Writers always have a volume: the write-ahead log in `s3` mode, all of the data in `local` mode.
+- **The EKS Pod Identity agent** (`eks-pod-identity-agent`) for `iam_mode = "pod_identity"`, the default in `s3` mode. For IRSA, set `iam_mode = "irsa"` and pass the cluster's `oidc_provider_arn`.
+- **Enough nodes.** Two pods of the same role never share a node, so `writers = 3` needs at least three nodes. Each writer's EBS volume is zonal, so use a node group per zone, so that every zone holding a volume keeps a node.
+- **Egress to `enterprise.basekick.net`**, where every Arc pod activates the license.
+
+## Deploy
+
+Configure the `aws`, `kubernetes` and `helm` providers for your cluster, then:
+
+```hcl
+module "arc" {
+  source  = "basekick-labs/arc/aws"
+  version = "~> 0.1"
+
+  cluster_name = "my-eks"
+  storage_mode = "s3" # or "local"
+  license_key  = var.arc_license_key
+  arc_version  = "27.01.1"
+}
+```
+
+`terraform apply` installs the release and waits for every pod to become ready, which takes a few minutes. To start from nothing, the module's [`examples/eks-complete`](https://github.com/Basekick-Labs/terraform-aws-arc/tree/main/examples/eks-complete) builds the whole stack: a VPC with an S3 gateway endpoint, an EKS cluster with one node group per zone and the add-ons above, and Arc.
+
+## Reach Arc and configure it
+
+The writer Service (ingest) and the reader Service (queries) are `ClusterIP`; the module outputs their in-cluster addresses as `writer_service` and `reader_service`.
+
+To administer Arc, including with the [Terraform provider](/arc-enterprise/integrations/terraform/), talk to **one** node: cluster nodes apply each other's changes with a short lag. The module's admin node is writer-0:
+
+```bash
+$(terraform output -raw admin_port_forward_command)   # kubectl port-forward pod/<release>-writer-0 8000:8000
+
+export ARC_ENDPOINT=http://localhost:8000
+export ARC_TOKEN=$(terraform output -raw admin_token)
+```
+
+From a second Terraform configuration, the `basekick-labs/arc` provider then creates databases, tokens, retention policies and RBAC on that Arc. The module's [`examples/configure-arc`](https://github.com/Basekick-Labs/terraform-aws-arc/tree/main/examples/configure-arc) shows the two-step flow.
+
+To reach writer-0 without a port-forward, set `admin_load_balancer = "internal"`. This puts writer-0 behind an internal NLB, restricted to `admin_allowed_cidrs`, which the module requires to be non-empty. `"internet-facing"` also requires `admin_certificate_arn`, an ACM certificate for the NLB's TLS listener, because the admin token must not cross the internet unencrypted. Both need the AWS Load Balancer Controller 2.6.0 or later.
+
+On a cluster with a primary writer (`storage_mode = "local"`, or `multi_writer = false`), writer-0 is not always the primary. After a failover, if the provider refuses database operations, port-forward to the primary it names.
+
+## Options
+
+| Input | Default | What it does |
+|---|---|---|
+| `writers`, `readers` | `3`, `2` | Pod counts. `writers` must be 1 (development) or 3 or more. |
+| `multi_writer` | `true` | `s3` mode: every writer takes writes. Needs the `shared_storage_multi_writer` license feature; `false` runs one primary writer and standbys. |
+| `iam_mode` | `"pod_identity"` | `s3` mode: how pods get S3 credentials, `"pod_identity"` or `"irsa"`. |
+| `create_bucket`, `bucket_name`, `bucket_prefix`, `kms_key_arn` | create one, SSE-S3 | Use an existing bucket, a key prefix, or SSE-KMS. |
+| `governance_enabled` | `false` | Turns on [query governance](/arc-enterprise/query/query-governance/). |
+| `volume_reclaim_policy` | `Retain` for `local`, `Delete` for `s3` | What happens to EBS volumes when their claims are deleted. |
+| `writer_volume_size`, `reader_volume_size`, `compactor_volume_size` | `s3`: writer 20 Gi, compactor 50 Gi (readers need none). `local`: 100 Gi each | Volume sizes. They cannot be changed by editing the value; expand the PersistentVolumeClaims instead. |
+| `helm_values` | none | Extra chart values, merged last. |
+
+The [module README](https://github.com/Basekick-Labs/terraform-aws-arc#inputs) lists every input and output.
+
+## Things to know
+
+- **Secrets are in Terraform state.** The license key, admin token and cluster secret are passed to the chart as Kubernetes Secrets, so they never appear in Helm values or plans, but Terraform state holds them. Use an encrypted state backend.
+- **The admin token works only on a fresh install.** Arc applies the bootstrap token only to an empty auth database. If Arc is reinstalled onto volumes that already hold one, `admin_token` is not valid.
+- **Each Arc pod activates the license.** Writers, readers and the compactor each count as a machine against the key's activation limit. If pods log `license activation failed: HTTP 403`, the key has run out of activations.
+- **If the first install times out**, the next apply fails with `cannot re-use a name that is still in use`. Once the pods run, import the release with `terraform import module.arc.helm_release.arc <namespace>/<release>`, then apply again.
+- **What `terraform destroy` removes.** It deletes the namespace and every PersistentVolumeClaim in it. In `local` mode the volumes hold the data, so they are kept (`Retain`); delete them by their `basekick.net/arc-release` tag when you no longer need them. A bucket that still holds data stops the destroy, unless `force_destroy_bucket = true`.
+
+## Next steps
+
+- [Terraform and OpenTofu](/arc-enterprise/integrations/terraform/): configure the running cluster as code.
+- [Deployment patterns](/arc-enterprise/configuration/deployment-patterns/): shared object storage vs local storage.
+- [Kubernetes](/arc-enterprise/installation/kubernetes/): the Helm chart directly.
