@@ -85,7 +85,7 @@ Arc installs the value only into an auth database that has no tokens yet. From v
 
 Earlier releases logged this at debug level only, so a value set or changed on a populated database got `401` with nothing saying why.
 
-From v27.01.1, Arc does not print a token you configured. The startup banner reads `INITIAL ADMIN TOKEN INSTALLED FROM CONFIGURATION` and leaves the value out; Arc prints the value only for a token it generated. Earlier releases printed the configured value to stderr each time they installed it, which on a deployment whose auth database is not persistent (a container with an ephemeral disk) is every start. If logs from those releases were kept or shipped elsewhere, treat the value as exposed: create a new admin token, then revoke the old one.
+From v27.01.1, Arc does not print a token you configured. The startup banner reads `INITIAL ADMIN TOKEN INSTALLED FROM CONFIGURATION` and leaves the value out; Arc prints the value only for a token it generated. Earlier releases printed the configured value to stderr each time they installed it, which on a deployment whose auth database is not persistent (a container with an ephemeral disk) is every start. If logs from those releases were kept or shipped elsewhere, treat the value as exposed: create a new admin token, revoke the old one, and change or remove `ARC_AUTH_BOOTSTRAP_TOKEN` (a database that is not persistent installs the old value again at the next start).
 
 ```bash
 export ARC_AUTH_BOOTSTRAP_TOKEN="your-secret-token-value-at-least-32-chars"
@@ -141,7 +141,7 @@ The recovery token is always named `arc-recovery`, and the name is unique. If Ar
 To add the value, **delete** `arc-recovery` (revoking only disables it, and the name stays taken), then start once more with the flag. With an admin token, delete it through the API: `DELETE /api/v1/auth/tokens/<id>`. Without one, on a standalone Arc, stop Arc and delete the row from the auth database (`auth.db_path`; in Docker and the Helm chart it is `arc.db` on the volume mounted at `/app/data`). The Arc image has no `sqlite3`, so open the file from the host or from a helper container on the same volume, then start with the flag:
 
 ```bash
-sqlite3 /path/to/data/arc.db "PRAGMA foreign_keys=ON; DELETE FROM api_tokens WHERE name = 'arc-recovery';"
+sqlite3 <data-dir>/arc.db "PRAGMA foreign_keys=ON; DELETE FROM api_tokens WHERE name = 'arc-recovery';"
 ```
 
 On a cluster, delete it through the API with any admin token (add `?node=<node_id>` if the answer is `409` with `node_local_token`); without one, contact support.
