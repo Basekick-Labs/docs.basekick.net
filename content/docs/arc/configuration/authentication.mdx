@@ -77,11 +77,11 @@ By default, Arc generates a random admin token on first start and prints it once
 
 Arc installs the value only into an auth database that has no tokens yet. From v27.01.1, when the database already has tokens, a start with the value set says what happened:
 
-- If the value is already a valid token, nothing is logged. This is the normal restart.
-- If it is not one of the tokens, Arc logs a warning that it was not installed, so requests with it get `401`. To add it, set `ARC_AUTH_FORCE_BOOTSTRAP=true` for one start (see [Recovery](#recovery-when-the-admin-token-is-lost)).
-- If it matches a revoked or expired token, Arc logs a warning saying so; a start with `ARC_AUTH_FORCE_BOOTSTRAP=true` adds it again as a new recovery token.
+- If the value is already a valid token, nothing is logged at the default level. This is the normal restart.
+- If it is not one of the tokens, Arc logs a warning that it was not installed, so requests with it get `401`. To add it, set `ARC_AUTH_FORCE_BOOTSTRAP=true` for one start (see [Recovery](#recovery-when-the-admin-token-is-lost)). If a token named `arc-recovery` already exists, delete it first: a forced start adds nothing while it exists.
+- If it matches a revoked or expired token, Arc logs a warning saying so; a start with `ARC_AUTH_FORCE_BOOTSTRAP=true` adds it again as a new recovery token. If the revoked or expired token is `arc-recovery` itself, delete it first: a forced start adds nothing while it exists.
 - If the auth database cannot be read to check, Arc logs a warning that the value was not installed and could not be checked.
-- On an Arc Enterprise cluster, a node cannot check the value exactly, so it logs at `INFO` that the cluster already has an admin token and the value was not installed, with the same advice. Expect that line on every node at every start; it does not mean anything is wrong.
+- On an Arc Enterprise cluster, a node cannot check the value exactly, so it logs at `INFO` that the cluster already has an admin token and the value was not installed, with the same advice. Expect that line on the other nodes at first boot, and on every node at later starts; it does not mean anything is wrong.
 
 Earlier releases logged this at debug level only, so a value set or changed on a populated database got `401` with nothing saying why.
 
@@ -96,7 +96,7 @@ This is especially useful for:
 - **Reproducible environments** — staging and production can use different known tokens set consistently at deploy time
 
 <Callout type="warn" title="Minimum length">
-Token values must be at least 32 bytes (32 ASCII characters, which is what `openssl rand -hex 32` or `openssl rand -base64 32` produce). Values are stored as bcrypt hashes — the plaintext never persists to disk.
+Token values must be at least 32 bytes (32 ASCII characters; `openssl rand -hex 32` gives 64 and `openssl rand -base64 32` gives 44, both enough). Values are stored as bcrypt hashes — the plaintext never persists to disk.
 
 From v27.01.1, with auth enabled, a shorter `ARC_AUTH_BOOTSTRAP_TOKEN` stops Arc at startup with exit code 1 and `Failed to load config: auth.bootstrap_token (ARC_AUTH_BOOTSTRAP_TOKEN) is N bytes after surrounding whitespace is removed; it must be at least 32. ...`. The message never includes the value. On Kubernetes the pod goes into `CrashLoopBackOff`. Earlier releases logged `Failed to create initial admin token` at every start and kept running: a new install had no admin token and answered `401` to every request. Such a value was never installed, so on upgrade remove it, or replace it with a value of 32 bytes or more.
 </Callout>
@@ -138,13 +138,13 @@ The recovery token is always named `arc-recovery`, and the name is unique. If Ar
 - If `arc-recovery` holds another value, or holds this value but is revoked or expired, nothing is added and requests with the value get `401`. From v27.01.1 Arc logs a warning that says so; earlier releases logged `Recovery token already exists` either way.
 - On an Arc Enterprise cluster, Arc logs that nothing was added without checking the value.
 
-To add the value, **delete** `arc-recovery` (revoking only disables it, and the name stays taken), then start once more with the flag. With an admin token, delete it through the API: `DELETE /api/v1/auth/tokens/<id>`. Without one, on a standalone Arc, stop Arc and delete the row from the auth database (`auth.db_path`), then start with the flag:
+To add the value, **delete** `arc-recovery` (revoking only disables it, and the name stays taken), then start once more with the flag. With an admin token, delete it through the API: `DELETE /api/v1/auth/tokens/<id>`. Without one, on a standalone Arc, stop Arc and delete the row from the auth database (`auth.db_path`; in Docker and the Helm chart it is `arc.db` on the volume mounted at `/app/data`). The Arc image has no `sqlite3`, so open the file from the host or from a helper container on the same volume, then start with the flag:
 
 ```bash
-sqlite3 /app/data/arc.db "DELETE FROM api_tokens WHERE name = 'arc-recovery'"
+sqlite3 /path/to/data/arc.db "PRAGMA foreign_keys=ON; DELETE FROM api_tokens WHERE name = 'arc-recovery';"
 ```
 
-On a cluster, delete it through the API from a node where you hold an admin token, or contact support.
+On a cluster, delete it through the API with any admin token (add `?node=<node_id>` if the answer is `409` with `node_local_token`); without one, contact support.
 </Callout>
 
 ### Recovering a token stored with a trailing newline

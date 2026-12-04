@@ -473,7 +473,7 @@ auth:
 ```
 
 A value in `existingSecret` is not checked when the chart renders: from v27.01.1,
-a value shorter than 32 bytes after trimming stops the pods at startup with an
+with auth enabled, a value shorter than 32 bytes after trimming stops the pods at startup with an
 error that names `auth.bootstrap_token`. See
 [Minimum length](/arc/configuration/authentication/#pre-configured-bootstrap-token).
 
