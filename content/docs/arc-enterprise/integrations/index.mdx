@@ -1,14 +1,21 @@
 ---
 title: "Integrations"
-description: "Connect Arc Enterprise to Grafana, Superset, Telegraf, OPC UA, MQTT, Node-RED, OpenTelemetry, Redpanda Connect, VS Code, and InfluxDB clients using RBAC-scoped tokens against a cluster endpoint."
+description: "Connect Arc Enterprise to Grafana, Superset, Telegraf, OPC UA, MQTT, Node-RED, OpenTelemetry, Redpanda Connect, VS Code, Terraform and OpenTofu, and InfluxDB clients using RBAC-scoped tokens against a cluster endpoint."
 ---
 
 Every integration below works the same way against Arc Enterprise as against Arc OSS — the wire protocols are identical. Two things change in a clustered deployment.
 
 Writers and readers are different nodes, so point ingestion tools at the writer endpoint (behind an L7 load balancer if you run more than one writer) and dashboards at a reader endpoint. And each tool gets its own token, scoped by [RBAC](/arc-enterprise/security/rbac/) to the databases it needs, so a compromised dashboard credential cannot write.
 
+Terraform is the exception: point the provider at one node, never at a load balancer. See [Which node to point the provider at](/arc-enterprise/integrations/terraform/#which-node-to-point-the-provider-at).
+
 <Cards>
   <Card title="Arrow Flight SQL" href="/arc-enterprise/integrations/flight-sql/" description="Columnar queries over gRPC for ADBC clients (Python, Go, Java, R, Rust)." />
+  <Card title="Amazon Athena and Redshift" href="/arc-enterprise/integrations/athena-redshift/" description="Query Arc's Iceberg tables from Athena and Redshift Serverless through the AWS Glue Data Catalog, with no copy." />
+  <Card title="BigQuery" href="/arc-enterprise/integrations/bigquery/" description="Query Arc's Iceberg tables from BigQuery through AWS Glue and BigQuery Omni, with no copy." />
+  <Card title="Databricks" href="/arc-enterprise/integrations/databricks/" description="Query Arc's Iceberg tables in Databricks through AWS Glue and Unity Catalog, with no copy." />
+  <Card title="Snowflake" href="/arc-enterprise/integrations/snowflake/" description="Query Arc's Iceberg tables in Snowflake through Arc's REST catalog or AWS Glue, with no copy." />
+  <Card title="Trino" href="/arc-enterprise/integrations/trino/" description="Query Arc's Iceberg tables from Trino through Arc's own REST catalog, fully on-prem with SeaweedFS." />
   <Card title="Microsoft Fabric and Power BI" href="/arc-enterprise/integrations/microsoft-fabric/" description="Pull Arc data into a Fabric Lakehouse with a notebook and report on it in Power BI, in the browser." />
   <Card title="MQTT" href="/arc-enterprise/integrations/mqtt/" description="Native broker subscriptions managed through the API, without restarting nodes." />
   <Card title="Node-RED" href="/arc-enterprise/integrations/node-red/" description="Native nodes writing to the writer endpoint and querying a reader." />
@@ -19,5 +26,6 @@ Writers and readers are different nodes, so point ingestion tools at the writer 
   <Card title="OpenTelemetry" href="/arc-enterprise/integrations/opentelemetry/" description="Traces, metrics, and logs from the OpenTelemetry Collector." />
   <Card title="Apache Superset" href="/arc-enterprise/integrations/superset/" description="The arc:// SQLAlchemy dialect for BI dashboards." />
   <Card title="VS Code" href="/arc-enterprise/integrations/vscode/" description="Browse databases, run SQL, and import CSV from the editor." />
+  <Card title="Terraform and OpenTofu" href="/arc-enterprise/integrations/terraform/" description="Manage RBAC, tiering and governance policies, tokens and databases as code. Point the provider at one node, never at a load balancer." />
   <Card title="Redpanda Connect" href="/arc-enterprise/integrations/redpanda-connect/" description="Stream from any Redpanda Connect source via the native arc output." />
 </Cards>

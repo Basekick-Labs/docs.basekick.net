@@ -1,6 +1,6 @@
 ---
 title: "Telemetry"
-description: "What anonymous usage data Arc reports and how often it is sent, plus the telemetry configuration key and environment variable that turn the reporting off entirely."
+description: "What anonymous usage data Arc reports and how often, how to keep one instance id on an ephemeral disk with telemetry.instance_id, and how to turn reporting off."
 ---
 
 Arc sends anonymous usage telemetry to help improve the project. This page explains what data is collected, how it's used, and how to opt out.
@@ -23,8 +23,10 @@ the one exception: it is derived by the receiving server, not sent by Arc):
 
 ### Instance information
 
-- **instance_id**: A random UUID generated on first run
-  - Stored in `./data/.instance_id`
+- **instance_id**: A UUID, random and generated on first run unless
+  `telemetry.instance_id` sets it (v27.01.1+; see
+  [Keeping the instance id across restarts](#keeping-the-instance-id-across-restarts))
+  - Stored in `.instance_id` under `telemetry.data_dir` (default `./data`; the key is v27.01.1+)
   - Unique per Arc installation
   - Not linked to any personal information
 
@@ -71,11 +73,23 @@ the one exception: it is derived by the receiving server, not sent by Arc):
   - Users disable it on the CLI side with `DO_NOT_TRACK=1` or `send_installation_id = false` in `~/.arcli/config.toml`; disabling Arc telemetry on the node also stops it
   - Omitted entirely when no CLI installation was seen
 
+### Optional features
+
+From Arc 27.01.1, the report says which optional features the node runs. These are configuration switches only: no table names, paths, endpoints, regions or counts.
+
+- **features.iceberg**: the [Apache Iceberg export](/arc/integrations/apache-iceberg/)
+  - `configured`: whether `iceberg.enabled` is on
+  - `export_started`: whether the export started on this node. A configured export does not start when a cold tier it must track is unavailable
+  - `glue`: whether publishing to AWS Glue is configured (`iceberg.glue.enabled`). Glue is updated only while the export runs
+  - `rest_catalog`: whether it serves Arc's Iceberg REST catalog (`iceberg.rest_catalog_enabled`)
+  - `layout`: `warehouse` or `colocated` (`iceberg.layout`), sent only when the export is configured
+  - `cluster_node`: whether the node joined a cluster. Every node of a cluster reports the same configuration, and one of them publishes
+
 ### Example payload
 
 ```json
 {
-  "instance_id": "550e8400-e29b-41d4-a716-446655440000",
+  "instance_id": "<instance-id>",
   "timestamp": "2024-01-20T10:30:00Z",
   "arc_version": "0.1.0",
   "os": {
@@ -102,6 +116,16 @@ the one exception: it is derived by the receiving server, not sent by Arc):
         { "id": "0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f", "version": "26.09.1", "last_seen": "2024-01-20T09:58:12Z" }
       ]
     }
+  },
+  "features": {
+    "iceberg": {
+      "configured": true,
+      "export_started": true,
+      "glue": true,
+      "rest_catalog": false,
+      "layout": "warehouse",
+      "cluster_node": false
+    }
   }
 }
 ```
@@ -117,13 +141,13 @@ Arc explicitly avoids collecting:
 - **Credentials**: No API keys, passwords, or tokens
 - **File Paths**: No directory structures or file names
 - **Performance Metrics**: No query times, throughput, or resource usage
-- **Custom Configuration**: No application-specific settings
+- **Configuration values**: No settings or their values, beyond the on/off switches and Iceberg layout listed under [Optional features](#optional-features): no table names, paths, endpoints, regions or credentials
 
 ## How it works
 
 ### Telemetry schedule
 
-1. **First Transmission**: right after Arc starts
+1. **First Transmission**: once Arc has started. From 27.01.1 that is after the Iceberg export is set up, a few seconds into startup, so the first report says whether it started; a node that exits on a configuration error before then sends nothing
 2. **Subsequent Transmissions**: Every 24 hours (`telemetry.interval_seconds`)
 3. **Shutdown**: one final report if CLI installations were seen since the last one (best effort, 5 s timeout), so nodes restarted more often than the interval still report them
 4. **Primary Worker Only**: Only the primary worker process sends telemetry (multi-worker deployments send one report)
@@ -155,6 +179,42 @@ INF > Telemetry is DISABLED (opt-out via ARC_TELEMETRY_ENABLED=false)
 ```
 
 Arc prints the same line whether telemetry was turned off in `arc.toml` or with `ARC_TELEMETRY_ENABLED=false`.
+
+## Keeping the instance id across restarts
+
+Arc keeps its instance id in a file, `./data/.instance_id` by default,
+relative to the working directory. A deployment without a persistent disk
+gets a new id on every start and counts as a new installation each time: for
+example a Kubernetes pod with an `emptyDir`, or a container recreated without
+a volume at `/app/data`. From v27.01.1, two keys fix that:
+
+| Key | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `telemetry.instance_id` | `ARC_TELEMETRY_INSTANCE_ID` | empty | An id to use instead of the file. Nothing is written to disk. |
+| `telemetry.data_dir` | `ARC_TELEMETRY_DATA_DIR` | `./data` | Where the id file lives when no id is set. An empty value means `./data`. It does not follow `auth.db_path` or `storage.local_path`. |
+
+```toml
+[telemetry]
+instance_id = "<uuid from uuidgen>"
+```
+
+- **The id must be a UUID.** Generate one with `uuidgen`; don't copy one from
+  an example. While telemetry is on, Arc refuses to start with a value that is
+  not a UUID, or with a placeholder: the nil UUID, the max UUID, or the
+  `550e8400-e29b-41d4-a716-446655440000` example. Upper case and braces are
+  accepted and stored in canonical form, so they don't make a second id.
+- **Standalone:** the value is the id. Give each installation its own.
+- **Cluster (Arc Enterprise):** with `cluster.enabled`, each node reports an id derived from
+  the value and its `cluster.node_id`, or its host name when `node_id` is
+  unset. One value in a
+  multi-replica template still counts each node once, as long as each node's
+  name is stable across restarts (a StatefulSet pod's is).
+- Setting `instance_id` on an installation that already has an id file
+  changes its id for as long as the key is set; removing the key brings the
+  file's id back. To keep the current id on a standalone node, set the key to
+  the file's contents.
+- A new id file is created with mode `0600`. A file that holds only
+  whitespace is replaced with a new id.
 
 ## Disabling telemetry
 
@@ -233,7 +293,7 @@ Arc's telemetry is designed with privacy as a priority:
 
 - **Anonymous**: Not linked to any individual. Addresses are truncated to a
   subnet before storage, so no report is tied to a specific machine
-- **Minimal**: Only essential system characteristics
+- **Minimal**: Only essential system characteristics, and which optional features are switched on
 - **Transparent**: Full disclosure of what is collected
 - **Optional**: Easy opt-out with no functionality loss
 - **No Tracking**: No cookies, fingerprinting, or cross-site tracking

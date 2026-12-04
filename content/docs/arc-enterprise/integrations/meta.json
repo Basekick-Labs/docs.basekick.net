@@ -10,9 +10,15 @@
     "influxdb-clients",
     "opentelemetry",
     "flight-sql",
+    "athena-redshift",
+    "bigquery",
+    "databricks",
+    "snowflake",
+    "trino",
     "microsoft-fabric",
     "superset",
     "vscode",
+    "terraform",
     "redpanda-connect"
   ]
 }
