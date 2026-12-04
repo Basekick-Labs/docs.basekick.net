@@ -75,6 +75,8 @@ By default, Arc generates a random admin token on first start and prints it once
 
 `ARC_AUTH_BOOTSTRAP_TOKEN` lets you set a known token value at deploy time. On first run, Arc uses this value as the initial admin token instead of generating a random one. On subsequent restarts, it is a no-op — the existing token is preserved.
 
+From v27.01.1, Arc does not print a token you configured. The startup banner reads `INITIAL ADMIN TOKEN INSTALLED FROM CONFIGURATION` and leaves the value out; Arc prints the value only for a token it generated. Earlier releases printed the configured value to stderr each time they installed it, which on a deployment whose auth database is not persistent (a container with an ephemeral disk) is every start. If logs from those releases were kept or shipped elsewhere, treat the value as exposed: create a new admin token, then revoke the old one.
+
 ```bash
 export ARC_AUTH_BOOTSTRAP_TOKEN="your-secret-token-value-at-least-32-chars"
 ```
@@ -108,6 +110,8 @@ export ARC_AUTH_FORCE_BOOTSTRAP=true
 ```
 
 Existing tokens are preserved so that if the recovery token was injected by a bad actor, any legitimate admin still has their token and can revoke it immediately via the API.
+
+The startup banner reads `RECOVERY TOKEN ADDED - EXISTING TOKENS PRESERVED`. From v27.01.1 it does not include the value, since you configured it; earlier releases printed it.
 
 After recovering access:
 1. Use the API to review and revoke any tokens you no longer need
@@ -173,7 +177,7 @@ Before v26.06.1, every cluster node printed its own randomly-generated admin tok
 From v26.06.1, every node still calls `EnsureInitialToken` on boot with its own random plaintext, but only the Raft leader's proposal lands cluster-wide. Followers receive the FSM's `"token name already exists"` rejection from the leader and return an empty plaintext to the caller, so **no banner is emitted on losers**. The losing node's local SQLite still gets the winner's bcrypt hash + prefix via the FSM materialise callback — every node converges on the same admin token.
 
 If you watch a 3-writer + 1-reader cluster boot, expect:
-- 1 `Admin API token:` banner on the Raft leader's stderr
+- 1 `Admin API token:` banner on the Raft leader's stderr (from v27.01.1, with `ARC_AUTH_BOOTSTRAP_TOKEN` set, the banner says the token was installed from configuration and has no `Admin API token:` line)
 - 3 `INFO Deferring initial token bootstrap until cluster Raft proposer is wired (Phase A)` lines during startup (one per node)
 - 1 `INFO Cluster auth state replication enabled — token writes now propagate via Raft` line per node after Raft elects a leader
 

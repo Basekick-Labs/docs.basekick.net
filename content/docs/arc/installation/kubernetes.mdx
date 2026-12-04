@@ -89,6 +89,10 @@ trailing newline.
 Prefer `existingSecret` in production: a `value` is stored in the Helm release
 along with the rest of your values.
 
+From v27.01.1, the log shows `INITIAL ADMIN TOKEN INSTALLED FROM CONFIGURATION`
+for a token set this way, without the value: use the one in your Secret. Earlier
+releases printed the value in the pod log.
+
 <Callout type="info" title="Arc Enterprise cluster mode (v26.06.1+)">
 In a multi-pod Arc Enterprise cluster, **only one pod prints the banner** — the Raft leader that wins the bootstrap election. Other pods log `INFO Deferring initial token bootstrap until cluster Raft proposer is wired` during startup and then `INFO Cluster auth state replication enabled — token writes now propagate via Raft` once the leader is elected. The non-leader pods silently no-op the bootstrap (they get an "already exists" response from the leader's FSM) and converge on the leader's token via Raft. The same command with `-l app.kubernetes.io/name=arc-enterprise` still works — it just returns the single banner from whichever pod won the election. See [Cluster auth replication](/arc/configuration/authentication/#cluster-auth-replication-enterprise) for the full semantics, including token-propagation behaviour and the divergence-detection error log.
 </Callout>
