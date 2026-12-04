@@ -20,6 +20,7 @@
     "vscode",
     "terraform",
     "opentelemetry",
+    "prometheus-remote-write",
     "tle",
     "redpanda-connect"
   ]
