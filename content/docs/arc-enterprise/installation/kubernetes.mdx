@@ -459,7 +459,11 @@ serviceAccount:
 ```yaml
 license:
   existingSecret: ""     # Secret with key "license-key"
-  key: ""                # your ARC-ENT-... license key (REQUIRED)
+  key: ""                # your ARC-ENT-... license key
+  file:                  # OR an offline license file, for air-gapped clusters (27.01.1+)
+    existingSecret: ""   # Secret holding the file
+    secretKey: license.json
+    content: ""          # or: --set-file license.file.content=./arc-license.json
 
 auth:
   bootstrapToken:
@@ -467,6 +471,21 @@ auth:
     value: ""            # leave empty to let the Raft leader generate one;
                          # 32+ characters, the chart refuses a shorter value
 ```
+
+Set a key or an offline license file, not both: Arc uses the file and ignores
+the key, so the chart refuses the combination. The file must be an unbound
+(site) license file. The chart mounts it read-only at
+`/etc/arc/license/<secretKey>` (default `license.json`) on every Arc pod, with
+mode `0444` so it does not depend on the pod's `fsGroup`, and sets
+`ARC_LICENSE_FILE_PATH`. The Secret's key must match `secretKey`:
+
+```bash
+kubectl -n arc create secret generic arc-license-file --from-file=license.json=./arc-license.json
+helm install arc-ent ... --set license.file.existingSecret=arc-license-file
+```
+
+See [Offline license file](/arc-enterprise/configuration/overview/#air-gapped-offline-license-file-26091)
+for how Arc verifies it and how to check that it loaded.
 
 ### Cluster
 
@@ -552,7 +571,8 @@ and scheduling.
 
 ```yaml
 writer:
-  replicas: 1            # 3 = HA; 2 is REFUSED (no failure tolerance)
+  replicas: 3            # 3 = HA (default); 1 for development; 2 is REFUSED
+  podManagementPolicy: OrderedReady  # or Parallel (27.01.1+); see below before switching an installed release
   resources:
     requests: { cpu: 500m, memory: 1Gi }
     limits:   { cpu: 4000m, memory: 8Gi }
@@ -596,7 +616,28 @@ compactor:
   tolerations: []
   affinity: {}
   extraEnv: []
+
+podDisruptionBudget:     # 27.01.1+: one PDB per role
+  enabled: true
+  writer: {}             # maxUnavailable (default 1) OR minAvailable; integer or 0-100%
+  reader: {}
+  compactor: {}
+  unhealthyPodEvictionPolicy: ""   # Kubernetes 1.27+
 ```
+
+`writer.podManagementPolicy: Parallel` starts all writers together. Kubernetes
+cannot change the field on an existing StatefulSet, so the chart refuses the
+switch on an installed release and prints the migration steps: upgrade to the
+new chart version with the current policy, `kubectl delete statefulset
+--cascade=orphan` (the pods stay), then upgrade again with the new policy and
+every other value unchanged. Under `Parallel` the chart also refuses any
+writer scale-down. The removed writers and a restarting survivor would stop
+together and could take the Raft quorum with them, so switch back to
+`OrderedReady` first.
+
+These checks read the cluster, so they do not run under `helm template` or
+Argo CD. There, nothing stops a scale-down under `Parallel`; scale down only
+with `OrderedReady`.
 
 ### Services & telemetry
 
@@ -616,13 +657,65 @@ telemetry:
   enabled: true
 ```
 
-<Callout type="warn" title="Multi-writer needs an L7 load balancer in front of the writer Service">
-A ClusterIP Service balances per TCP connection, and keep-alive clients pin to
-whichever writer pod they first dialed — one writer takes nearly all traffic
-while the rest idle. Front the writer Service with an ingress controller,
-Envoy/HAProxy, or a cloud ALB so each request is balanced independently. See
-[Clustering — multi-writer](/arc-enterprise/configuration/clustering/#pattern-2--shared-object-storage-multi-writer).
+<Callout type="warn" title="Multi-writer needs an L7 load balancer to spread ingest">
+The writer Service balances per TCP connection, and keep-alive clients stay on
+whichever writer pod they first dialed, so one writer takes most of the
+ingest while the rest idle. Writes are still correct, since every writer
+accepts every write; what is lost is the throughput of the extra writers.
+Front the writer Service with an ingress controller, Envoy/HAProxy, or a
+cloud ALB so each request is balanced on its own. On EKS, use an ALB Ingress
+with `target-type: ip`; a `LoadBalancer` Service is L4.
+See [Load balancing writers](#load-balancing-writers) below.
 </Callout>
+
+### Load balancing writers
+
+#### Amazon EKS: ALB Ingress
+
+Use an Application Load Balancer through the
+[AWS Load Balancer Controller](https://kubernetes-sigs.github.io/aws-load-balancer-controller/).
+With `target-type: ip` the ALB sends each request straight to a writer pod,
+balanced per request, and takes a writer out of rotation when its
+`/ready/write` check fails:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: arc-writers
+  namespace: arc
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internal
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/healthcheck-path: /ready/write
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/certificate-arn: <ACM certificate ARN>
+spec:
+  ingressClassName: alb
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: <release>-arc-enterprise-writer
+                port:
+                  number: 8000
+```
+
+A writer Service of type `LoadBalancer` is L4 either way: the AWS Load
+Balancer Controller makes it an NLB, and without the controller it becomes a
+Classic Load Balancer with TCP listeners. It is correct, but it balances
+connections, not requests.
+
+#### Request body limits
+
+Whatever L7 proxy you use, check its request body limit against your largest
+write batch. Arc's own limit is `server.max_payload_size` (1 GB by default).
+ingress-nginx, for example, defaults `proxy-body-size` to `1m` and answers
+larger batches with `413 Request Entity Too Large` before they reach Arc;
+raise it with the `nginx.ingress.kubernetes.io/proxy-body-size` annotation.
 
 ## Operations
 
@@ -850,7 +943,7 @@ Set `writer.replicas` to control the topology:
 | `writer.replicas` | Behaviour |
 |---|---|
 | `1` | Single writer (lowest cost). The Service still fronts it, so client URLs are identical to the multi-writer case. No failure tolerance. |
-| `3` | HA + horizontal scale. Writes round-robin across all healthy pods, and losing one still leaves a spare. The chart default. |
+| `3` | HA, and losing one writer still leaves a spare. The chart default. The Service spreads connections, not requests; to spread ingest across the writers, front it with an L7 load balancer (see the callout under [Services & telemetry](#services--telemetry)). |
 | `2` | **Refused by chart validation** — the second writer is the only spare, so one failure consumes it and no writer can be drained for a rolling upgrade. |
 
 Raft quorum follows `writer.replicas` here, because only nodes that accept
@@ -868,6 +961,29 @@ and writer/compactor PVCs are WAL/scratch only (~20Gi). In **local mode**
 (Pattern 1), HA instead relies on per-node PVCs and peer replication, and the
 reader needs a full data replica (~50Gi); `cluster.replication.*` tuning applies
 only in this mode.
+
+The chart creates a PodDisruptionBudget per role (27.01.1+), so a node drain,
+a managed node-group upgrade or the cluster autoscaler evicts at most one
+writer, reader or compactor at a time.
+
+A budget is necessary, not sufficient. A restarted writer reports Ready before
+it is a Raft voter again, so:
+
+1. Drain one node at a time.
+2. Between drains, check that `raft.membership.voting_servers` on
+   `GET /api/v1/cluster`, read on the Raft leader, equals `writer.replicas`.
+3. With local storage or single-writer shared storage, demote the primary
+   writer (`POST /api/v1/cluster/writers/{id}/demote` on the leader) before
+   draining its node; otherwise ingest pauses until failover replaces it.
+
+The chart README's
+[Node drains and PodDisruptionBudgets](https://github.com/Basekick-Labs/arc/tree/main/helm/arc-enterprise#node-drains-and-poddisruptionbudgets)
+section has the commands.
+
+Do not add your own PDB for Arc's pods, as earlier versions of these docs
+advised: a pod selected by two budgets cannot be evicted at all. On `helm
+install` and `helm upgrade` the chart refuses to proceed next to one; under
+`helm template` or Argo CD it cannot check, so look with `kubectl get pdb`.
 
 For the full topology comparison see
 [Deployment Patterns](/arc-enterprise/configuration/deployment-patterns/), and for the cluster

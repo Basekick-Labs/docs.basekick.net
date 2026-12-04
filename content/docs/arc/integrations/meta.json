@@ -18,6 +18,7 @@
     "mqtt",
     "node-red",
     "vscode",
+    "terraform",
     "opentelemetry",
     "tle",
     "redpanda-connect"
