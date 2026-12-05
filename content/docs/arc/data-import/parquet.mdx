@@ -86,9 +86,10 @@ A column keeps the type it is first stored with:
 
 - Once a measurement stores a column as `DATE` or `TIMESTAMP`, every later import keeps it, with or without `types=native`. A `TIMESTAMP` file column imported into a `DATE` column must be at midnight UTC, and a file column that is not a date or timestamp is refused with `400`.
 - A column already stored as another type (for example `BIGINT`, from an import without `types=native`) refuses `types=native` with `409`. Stored data is never rewritten: import into a new measurement or column instead.
-- Line protocol, MessagePack and the other write APIs may write integers to a `DATE` or `TIMESTAMP` column, read as epoch microseconds (for a `DATE` column, at midnight UTC). Any other value is refused with `400 column type change refused`.
+- Line protocol, MessagePack and the other write APIs may write integers to a `DATE` or `TIMESTAMP` column, read as epoch microseconds (for a `DATE` column, at midnight UTC). Any other value is refused with `400 column type change refused`. Right after a restart, before Arc has read a measurement's stored column types, such a value can be accepted and is then stored as `NULL` (logged at `Error`).
+- Avoid writing to a measurement while it is being imported with `types=native`: rows written while the import records its column types are stored with those types.
 
-`types=native` needs `query.stable_schema` (on by default; `409` otherwise), and is not available on a cluster (`400`) or with tiered storage (`409`) in v27.01.1. It is refused with `409` when the measurement has files whose column types Arc has not recorded; import into a new measurement in that case. `DECIMAL` columns are not affected by `types`: see the notes below.
+`types=native` needs `query.stable_schema` (on by default; `409` otherwise), and is not available on a cluster (`400`) or with tiered storage (`409`) in v27.01.1. It is refused with `409` when the measurement has files whose column types Arc has not recorded; import into a new measurement in that case. `DECIMAL` columns are not affected by `types`: see the notes below. `types` applies to the Parquet import only.
 
 ## Notes
 
@@ -108,6 +109,7 @@ A column keeps the type it is first stored with:
 | `403` | Insufficient write permissions |
 | `413` | File exceeds 500 MB size limit |
 | `409` | `types=native` refused: a column is stored with another type, the measurement's stored column types are not known, tiered storage is on, or `query.stable_schema` is off |
+| `503` | `types=native` could not record the column types now (a storage error, a flush failure, or flushes that kept it waiting 30 s): retry |
 | `415` | The request has a `Content-Encoding` header |
 | `422` | Unreadable Parquet file, an unsupported column type, or a GeoParquet column whose encoding is not WKB |
 | `500` | Import execution error. If `error` starts with "failed to flush imported data", every row was accepted and some may be stored: check before running the file again. See [When an import answers](/arc/data-import/#when-an-import-answers). If the body has `rows_written`, the import stopped after part of the file was written (the node was fenced, the buffer is closing, flushes are not keeping up, or a later part of the file could not be read); it also has `written_measurements`, and running the whole file again writes those rows again. |
