@@ -87,7 +87,7 @@ that builds one from its files; until it exists, queries behave as before.
 One bootstrap runs at a time per process, and a failed one backs off
 exponentially. Ingest keeps the anchor current from then on.
 
-Whether an anchor is complete matters only to the empty-range scan below.
+Whether an anchor is complete matters to the empty-range scan below and, since v27.01.1, to a Parquet import with [`types=native`](/arc/data-import/parquet/#column-types), which is refused with `409` when it would add a column to a measurement whose anchor is incomplete.
 An anchor is complete when ingest created it for a measurement that had no
 files yet, or when a bootstrap or rebuild read every file, which happens
 only for a measurement with at most `stable_schema_bootstrap_max_files`
