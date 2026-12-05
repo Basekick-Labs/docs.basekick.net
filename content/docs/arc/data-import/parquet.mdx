@@ -98,7 +98,7 @@ SELECT count(*) FROM tpch.lineitem WHERE l_shipdate <= DATE '1998-12-01';
 | `409` | Tiered storage, in v27.01.1; `query.stable_schema = false`; a column already stored with another type; the measurement's [field schema](/arc/guides/field-schema/) is missing or incomplete (common for measurements written before v26.09.2) while the import would add a column |
 | `503` | A storage error, a flush failure, or flushes that kept the import waiting for 30 s: retry |
 
-For a `409` on an incomplete field schema, [rebuild it](/arc/guides/field-schema/) (`POST /api/v1/databases/<db>/measurements/<m>/schema/rebuild`); a rebuild completes it only for a measurement with at most `stable_schema_bootstrap_max_files` files. Otherwise import into a new measurement. Arc cannot see files written while `query.stable_schema` was off: do not use `types=native` on a measurement written with it off until its field schema is rebuilt.
+For a `409` on an incomplete field schema, [rebuild it](/arc/guides/field-schema/) (`POST /api/v1/databases/<db>/measurements/<m>/schema/rebuild`); a rebuild completes it only for a measurement with at most `query.stable_schema_bootstrap_max_files` files. Otherwise import into a new measurement. Arc cannot see files written while `query.stable_schema` was off: do not use `types=native` on a measurement written with it off until its field schema is rebuilt.
 
 `DECIMAL` columns are not affected by `types`: see the notes below. `types` applies to the Parquet import only.
 
