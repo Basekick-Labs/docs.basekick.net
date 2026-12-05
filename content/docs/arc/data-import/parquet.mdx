@@ -72,7 +72,7 @@ Without `types` (or with `types=legacy`), a new `TIMESTAMP` value column (any co
 With `types=native`, a `DATE` column is stored as `DATE` and a `TIMESTAMP` column as `TIMESTAMP` (or `TIMESTAMP WITH TIME ZONE` when the file's column has a zone; values are stored in UTC), at microsecond precision, so queries compare them with date and timestamp literals:
 
 ```bash
-curl -X POST "http://localhost:8000/api/v1/import/parquet?measurement=lineitem&types=native" \
+curl -X POST "http://localhost:8000/api/v1/import/parquet?measurement=lineitem&time_column=l_commitdate&types=native" \
   -H "Authorization: Bearer $ARC_TOKEN" \
   -H "X-Arc-Database: tpch" \
   -F "file=@lineitem.parquet"
@@ -82,12 +82,14 @@ curl -X POST "http://localhost:8000/api/v1/import/parquet?measurement=lineitem&t
 SELECT count(*) FROM tpch.lineitem WHERE l_shipdate <= DATE '1998-12-01';
 ```
 
+(`l_commitdate`, a `DATE`, becomes the time column and is stored as `time`.)
+
 ### A column keeps the type it is first stored with
 
 - Once a measurement stores a column as `DATE` or `TIMESTAMP`, every later import keeps it, with or without `types=native`. A `TIMESTAMP` file column imported into a `DATE` column must be at midnight UTC, and a file column that is not a date or timestamp is refused with `400`. A CSV import of date strings into such a column is refused with `400`.
 - A column already stored as another type (for example `BIGINT`, from an import without `types=native`) refuses `types=native` with `409`. Stored data is never rewritten: import into a new measurement or column instead. A column made `DATE` or `TIMESTAMP` cannot be changed back.
 - Line protocol, MessagePack and the other write APIs may write integers to a `DATE` or `TIMESTAMP` column, read as epoch microseconds; for a `DATE` column the value must be midnight UTC (`l_shipdate=1700006400000000i`), else it is refused. In line protocol the integer needs the `i` suffix: a bare number is a float. Any other value is refused with `400 column type change refused` (MQTT logs the refusal).
-- When Arc has not read a measurement's stored column types yet (its first write after a restart, a measurement evicted from memory, or while that read is failing), and on WAL replay, such a value is accepted and then stored as `NULL`, and an integer that is not midnight is stored as its day; both are logged at `Error`.
+- When Arc has not read a measurement's stored column types yet (the writes after a restart until Arc has read them in the background, a measurement evicted from memory, or while that read is failing), and on WAL replay, such a value is accepted and then stored as `NULL`, and an integer that is not midnight is stored as its day; both are logged at `Error`.
 - Do not write to a measurement while it is being imported with `types=native`: rows written while the import records its column types are stored with those types, so values that are not integers become `NULL` and integers in a `DATE` column are cut to their day (logged at `Error`).
 
 ### When `types=native` is refused
@@ -95,17 +97,17 @@ SELECT count(*) FROM tpch.lineitem WHERE l_shipdate <= DATE '1998-12-01';
 | Status | Cause |
 |--------|-------|
 | `400` | A cluster (`cluster.enabled`), in v27.01.1 |
-| `409` | Tiered storage, in v27.01.1; `query.stable_schema = false`; a column already stored with another type; the measurement's [field schema](/arc/guides/field-schema/) is missing or incomplete (common for measurements written before v26.09.2) while the import would add a column |
+| `409` | Tiered storage, in v27.01.1; `query.stable_schema = false`; a column already stored with another type; the import would add a column and the measurement's [field schema](/arc/guides/field-schema/) is incomplete (common for measurements written before v26.09.2), or missing while the measurement has files |
 | `503` | A storage error, a flush failure, or flushes that kept the import waiting for 30 s: retry |
 
-For a `409` on an incomplete field schema, [rebuild it](/arc/guides/field-schema/) (`POST /api/v1/databases/<db>/measurements/<m>/schema/rebuild`); a rebuild completes it only for a measurement with at most `query.stable_schema_bootstrap_max_files` files. Otherwise import into a new measurement. Arc cannot see files written while `query.stable_schema` was off: do not use `types=native` on a measurement written with it off until its field schema is rebuilt.
+For a `409` on an incomplete field schema, [rebuild it](/arc/guides/field-schema/#inspecting-the-schema) (`POST /api/v1/databases/<db>/measurements/<m>/schema/rebuild`, which queues the rebuild: retry the import once it has finished); a rebuild completes it only for a measurement with at most `query.stable_schema_bootstrap_max_files` files. Otherwise import into a new measurement. Arc cannot see files written while `query.stable_schema` was off: do not use `types=native` on a measurement written with it off until its field schema is rebuilt.
 
 `DECIMAL` columns are not affected by `types`: see the notes below. `types` applies to the Parquet import only.
 
 ### Known limits
 
 - Downgrading Arc after a `types=native` import is not supported: an earlier release writes the column as `BIGINT`.
-- If a measurement's field schema cannot be read on the first flush after a restart (a storage error that outlasts one retry), that flush writes such a column as `BIGINT`.
+- If a measurement's field schema cannot be read on the first flush after a restart (a storage error that outlasts one retry), and Arc has not read it before, that flush writes such a column as `BIGINT`.
 - In both cases the partition then holds the column as `BIGINT` beside `DATE` or `TIMESTAMP` files, and its queries, compaction and `DELETE` fail until that file is deleted or rewritten.
 
 ## Notes
