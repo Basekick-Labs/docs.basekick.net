@@ -14,7 +14,7 @@ Parquet import now reads the file in-process (via Apache Arrow) instead of throu
 </Callout>
 
 <Callout type="info" title="Changed in v27.01.1">
-`DATE` columns import: as the time column, and as value columns. With `types=native`, `DATE` and `TIMESTAMP` value columns are stored as those types instead of `BIGINT` epoch microseconds; see [Column types](#column-types). Columns that [`ingest.decimal_columns`](/arc/guides/decimal-precision/) declares are stored as `DECIMAL`.
+`DATE` columns import: as the time column, and as value columns. With `types=native`, `DATE` and `TIMESTAMP` value columns are stored as those types instead of `BIGINT` epoch microseconds; see [Column types](#column-types). Columns that [`ingest.decimal_columns`](/arc/guides/decimal-precision/) (or `ingest.default_decimal_columns`) declares are stored as `DECIMAL`.
 </Callout>
 
 ## Endpoint
@@ -67,12 +67,12 @@ curl -X POST "http://localhost:8000/api/v1/import/parquet?measurement=metrics" \
 
 ## Column types
 
-Without `types` (or with `types=legacy`), a `TIMESTAMP` value column (any column but the time column) is stored as `BIGINT` epoch microseconds, and so is a `DATE` value column, at midnight UTC of its day (v27.01.1+; before, a file with a `DATE` value column was refused).
+Without `types` (or with `types=legacy`), a new `TIMESTAMP` value column (any column but the time column) is stored as `BIGINT` epoch microseconds, and so is a new `DATE` value column, at midnight UTC of its day (v27.01.1+; before, a file with a `DATE` value column was refused).
 
 With `types=native`, a `DATE` column is stored as `DATE` and a `TIMESTAMP` column as `TIMESTAMP` (or `TIMESTAMP WITH TIME ZONE` when the file's column has a zone; values are stored in UTC), at microsecond precision, so queries compare them with date and timestamp literals:
 
 ```bash
-curl -X POST "http://localhost:8000/api/v1/import/parquet?measurement=lineitem&time_column=l_commitdate&types=native" \
+curl -X POST "http://localhost:8000/api/v1/import/parquet?measurement=lineitem&types=native" \
   -H "Authorization: Bearer $ARC_TOKEN" \
   -H "X-Arc-Database: tpch" \
   -F "file=@lineitem.parquet"
@@ -82,14 +82,31 @@ curl -X POST "http://localhost:8000/api/v1/import/parquet?measurement=lineitem&t
 SELECT count(*) FROM tpch.lineitem WHERE l_shipdate <= DATE '1998-12-01';
 ```
 
-A column keeps the type it is first stored with:
+### A column keeps the type it is first stored with
 
-- Once a measurement stores a column as `DATE` or `TIMESTAMP`, every later import keeps it, with or without `types=native`. A `TIMESTAMP` file column imported into a `DATE` column must be at midnight UTC, and a file column that is not a date or timestamp is refused with `400`.
-- A column already stored as another type (for example `BIGINT`, from an import without `types=native`) refuses `types=native` with `409`. Stored data is never rewritten: import into a new measurement or column instead.
-- Line protocol, MessagePack and the other write APIs may write integers to a `DATE` or `TIMESTAMP` column, read as epoch microseconds (for a `DATE` column, at midnight UTC). Any other value is refused with `400 column type change refused`. Right after a restart, before Arc has read a measurement's stored column types, such a value can be accepted and is then stored as `NULL` (logged at `Error`).
-- Avoid writing to a measurement while it is being imported with `types=native`: rows written while the import records its column types are stored with those types.
+- Once a measurement stores a column as `DATE` or `TIMESTAMP`, every later import keeps it, with or without `types=native`. A `TIMESTAMP` file column imported into a `DATE` column must be at midnight UTC, and a file column that is not a date or timestamp is refused with `400`. A CSV import of date strings into such a column is refused with `400`.
+- A column already stored as another type (for example `BIGINT`, from an import without `types=native`) refuses `types=native` with `409`. Stored data is never rewritten: import into a new measurement or column instead. A column made `DATE` or `TIMESTAMP` cannot be changed back.
+- Line protocol, MessagePack and the other write APIs may write integers to a `DATE` or `TIMESTAMP` column, read as epoch microseconds; for a `DATE` column the value must be midnight UTC (`l_shipdate=1700006400000000i`), else it is refused. In line protocol the integer needs the `i` suffix: a bare number is a float. Any other value is refused with `400 column type change refused` (MQTT logs the refusal).
+- When Arc has not read a measurement's stored column types yet (its first write after a restart, a measurement evicted from memory, or while that read is failing), and on WAL replay, such a value is accepted and then stored as `NULL`, and an integer that is not midnight is stored as its day; both are logged at `Error`.
+- Do not write to a measurement while it is being imported with `types=native`: rows written while the import records its column types are stored with those types, so values that are not integers become `NULL` and integers in a `DATE` column are cut to their day (logged at `Error`).
 
-`types=native` needs `query.stable_schema` (on by default; `409` otherwise), and is not available on a cluster (`400`) or with tiered storage (`409`) in v27.01.1. It is refused with `409` when the measurement has files whose column types Arc has not recorded; import into a new measurement in that case. `DECIMAL` columns are not affected by `types`: see the notes below. `types` applies to the Parquet import only.
+### When `types=native` is refused
+
+| Status | Cause |
+|--------|-------|
+| `400` | A cluster (`cluster.enabled`), in v27.01.1 |
+| `409` | Tiered storage, in v27.01.1; `query.stable_schema = false`; a column already stored with another type; the measurement's [field schema](/arc/guides/field-schema/) is missing or incomplete (common for measurements written before v26.09.2) while the import would add a column |
+| `503` | A storage error, a flush failure, or flushes that kept the import waiting for 30 s: retry |
+
+For a `409` on an incomplete field schema, [rebuild it](/arc/guides/field-schema/) (`POST /api/v1/databases/<db>/measurements/<m>/schema/rebuild`); a rebuild completes it only for a measurement with at most `stable_schema_bootstrap_max_files` files. Otherwise import into a new measurement. Arc cannot see files written while `query.stable_schema` was off: do not use `types=native` on a measurement written with it off until its field schema is rebuilt.
+
+`DECIMAL` columns are not affected by `types`: see the notes below. `types` applies to the Parquet import only.
+
+### Known limits
+
+- Downgrading Arc after a `types=native` import is not supported: an earlier release writes the column as `BIGINT`.
+- If a measurement's field schema cannot be read on the first flush after a restart (a storage error that outlasts one retry), that flush writes such a column as `BIGINT`.
+- In both cases the partition then holds the column as `BIGINT` beside `DATE` or `TIMESTAMP` files, and its queries, compaction and `DELETE` fail until that file is deleted or rewritten.
 
 ## Notes
 
@@ -97,7 +114,7 @@ A column keeps the type it is first stored with:
 - Arc reads the Parquet file in-process via Apache Arrow and repartitions the data into Arc's hourly partition layout regardless of the source file's structure. Supported column types: integer (all widths, signed and unsigned), floating point, boolean, string, binary/byte-array (including `LargeBinary`), `UUID` (imported as its canonical text), decimal (imported as `DOUBLE`, or `DECIMAL` when configured), timestamp, and date (v27.01.1+; see [Column types](#column-types)).
 - **Binary columns.** A byte-array column without a string annotation is stored as binary (`BLOB` in SQL) when it has Parquet's `GEOMETRY` or `GEOGRAPHY` type, when the file's GeoParquet `geo` metadata names it, when the file was written by Arc, DuckDB, pyarrow or anything that stores an Arrow schema, when the measurement already stores the column as binary, or when any of its values is not valid UTF-8. Otherwise (Spark and Hive write strings without the annotation) a column of text throughout is a string. The whole file is checked before anything is written. See [Importing GeoParquet](/arc/guides/spatial/#importing-geoparquet).
 - A column an import before v27.01.1 stored as a string while it held binary data cannot be read. Import the binary values into a new column: writing bytes to the existing string column is refused with `400`.
-- `DECIMAL` columns are imported as `DOUBLE`, unless `ingest.decimal_columns` (or `ingest.default_decimal_columns`) declares the column for the measurement: since v27.01.1 the import then stores it as `DECIMAL(p,s)`, as line protocol does. A value the declared type cannot hold refuses the import with `400` naming the column and row, before anything is written.
+- `DECIMAL` columns are imported as `DOUBLE`, unless `ingest.decimal_columns` (or `ingest.default_decimal_columns`) declares the column for the measurement: since v27.01.1 the import then stores it as `DECIMAL(p,s)`, as line protocol does. Integer, float and string file columns it declares are converted too, rounded to the declared scale; a file `DECIMAL` with more decimal places or digits than the spec is refused, not rounded. A value the declared type cannot hold refuses the import with `400` naming the column and row, before anything is written. A column that already holds `DOUBLE` files keeps reading as `DOUBLE` until those files are rewritten.
 - Maximum file size: **500 MB**.
 - RBAC: write permissions are checked for the target measurement.
 
@@ -107,12 +124,12 @@ A column keeps the type it is first stored with:
 |--------|-------------|
 | `400` | An invalid `types` value, or `types=native` on a cluster; a value a column's stored type cannot hold (see [Column types](#column-types)); missing database/measurement/file; an invalid database or measurement name; a database named after the Iceberg warehouse directory (Arc 27.01.1+); empty file or no rows; `time_column` not found; empty or duplicate column names; a `time_column` rename that collides with an existing `time` column; a null, `NaN` or `Inf` value in the time column; a column named `_measurement` or `_database`; or a request body cut short |
 | `403` | Insufficient write permissions |
+| `409` | `types=native` refused: see [Column types](#column-types) |
 | `413` | File exceeds 500 MB size limit |
-| `409` | `types=native` refused: a column is stored with another type, the measurement's stored column types are not known, tiered storage is on, or `query.stable_schema` is off |
-| `503` | `types=native` could not record the column types now (a storage error, a flush failure, or flushes that kept it waiting 30 s): retry |
 | `415` | The request has a `Content-Encoding` header |
 | `422` | Unreadable Parquet file, an unsupported column type, or a GeoParquet column whose encoding is not WKB |
 | `500` | Import execution error. If `error` starts with "failed to flush imported data", every row was accepted and some may be stored: check before running the file again. See [When an import answers](/arc/data-import/#when-an-import-answers). If the body has `rows_written`, the import stopped after part of the file was written (the node was fenced, the buffer is closing, flushes are not keeping up, or a later part of the file could not be read); it also has `written_measurements`, and running the whole file again writes those rows again. |
+| `503` | `types=native` could not record the column types now (a storage error, a flush failure, or flushes that kept it waiting 30 s): retry |
 
 Since Arc 27.01.1, a missing or invalid database or measurement name answers
 the `400`, and a write-permission denial the `403`, shown above. From v26.06.2 until
