@@ -91,6 +91,8 @@ max_buffer_age_ms = 5000    # ms before force flush
 # flush_workers = 16        # async flush workers (auto-detected)
 # flush_queue_size = 64     # pending flush queue (auto-detected)
 # shard_count = 32          # buffer shards
+# sort_keys = ["cpu:host,region"]
+# default_sort_keys = "host,region"
 
 # Compaction
 [compaction]
@@ -119,6 +121,10 @@ enabled = true
 enabled = true
 ```
 
+`sort_keys` maps each measurement to additional sort columns using
+`measurement:column1,column2` entries. `default_sort_keys` supplies the columns
+for measurements without a specific entry. Arc appends `time` automatically, so
+an empty default sorts by time only.
 
 ### Environment variables
 
@@ -152,6 +158,9 @@ ARC_CONTINUOUS_QUERY_ENABLED=true
 ARC_INGEST_FLUSH_WORKERS=32
 ARC_INGEST_FLUSH_QUEUE_SIZE=200
 ARC_INGEST_SHARD_COUNT=64
+# Separate measurement entries with spaces and columns with commas.
+ARC_INGEST_SORT_KEYS="cpu:host,region memory:host"
+ARC_INGEST_DEFAULT_SORT_KEYS=host,region
 ```
 
 ## Configuration priority
