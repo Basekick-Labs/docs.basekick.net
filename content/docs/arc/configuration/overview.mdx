@@ -202,6 +202,19 @@ ARC_STORAGE_S3_USE_SSL=false
 ARC_STORAGE_S3_PATH_STYLE=true
 ```
 
+<Callout type="info" title="How s3_use_ssl applies">
+`s3_use_ssl` sets the scheme only for an `s3_endpoint` written **without** one, such as `minio:9000`.
+An endpoint written with `https://` or `http://`, for example `https://<account>.r2.cloudflarestorage.com`,
+is used with that scheme. An empty endpoint (AWS) uses HTTPS. Since **Arc 27.01.1** this holds for
+writes and query reads alike. The one exception is an empty endpoint with `AWS_ENDPOINT_URL` or
+`DUCKDB_S3_ENDPOINT` set in the environment: there `s3_use_ssl` still sets the query scheme.
+
+On earlier versions, query reads took the scheme from `s3_use_ssl` alone. With an `https://`
+endpoint, set `s3_use_ssl = true` (`ARC_STORAGE_S3_USE_SSL=true`), or queries go over plain HTTP.
+On Cloudflare R2 and other HTTPS-only stores, every query then fails with `400 Bad Request`
+([#2039](https://github.com/Basekick-Labs/arc/issues/2039)).
+</Callout>
+
   </Tab>
   <Tab value="Azure Blob">
 
