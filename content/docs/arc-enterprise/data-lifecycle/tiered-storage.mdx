@@ -80,12 +80,12 @@ s3_region = "us-east-1"
 # s3_endpoint = ""            # unset for AWS; set for MinIO, R2 and other S3-compatible stores
 s3_use_ssl = true             # only for an s3_endpoint written without http:// or https://
 s3_path_style = false
-# s3_ca_cert_file = ""        # private CA bundle; must equal storage.s3_ca_cert_file when primary storage is S3 too
+# s3_ca_cert_file = ""        # private CA bundle; must name the same file as storage.s3_ca_cert_file when primary storage is S3 too
 ```
 
 `s3_use_ssl` applies only to a cold `s3_endpoint` written without a scheme. An endpoint written with `https://` or `http://` uses that scheme; with no endpoint (AWS), Arc uses HTTPS, unless `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3` or `DUCKDB_S3_ENDPOINT` is set in the environment. Since v27.01.1, query reads follow the same rule as writes ([arc#2039](https://github.com/Basekick-Labs/arc/issues/2039)).
 
-For a cold store behind a private CA, set `s3_ca_cert_file` (`ARC_TIERED_STORAGE_COLD_S3_CA_CERT_FILE`) to a PEM bundle. It replaces the system trust store for the cold tier's writes and for queries. See [Private CA](/arc-enterprise/configuration/overview/#private-ca-s3_ca_cert_file), including why it must name the same file as `storage.s3_ca_cert_file` when primary storage is S3 too.
+For a cold store behind a private CA, set `s3_ca_cert_file` (`ARC_TIERED_STORAGE_COLD_S3_CA_CERT_FILE`) to a PEM bundle. It replaces the system trust store for the cold tier's S3 client and for all S3 queries. See [Private CA](/arc-enterprise/configuration/overview/#private-ca-s3_ca_cert_file), including why it must name the same file as `storage.s3_ca_cert_file` when primary storage is S3 too.
 
 Cold objects are written with no storage class set, so they land in S3 Standard, and are queried in place. Arc has no storage-class setting, deliberately; see [Best practices](#best-practices). Keep bucket lifecycle rules off the cold prefix: a transition to `GLACIER` or `DEEP_ARCHIVE` makes those files unreadable to queries until restored.
 
