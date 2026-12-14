@@ -542,10 +542,80 @@ storage:
       accessKey: ""
       secretKey: ""
 
+  # Private CA for S3 (27.01.1+): see "Private CA for S3" below.
+  s3CaBundle:
+    existingSecret: ""     # a Secret holding the PEM bundle, or
+    existingConfigMap: ""  # a ConfigMap (one of the two)
+    key: ca.crt
+    coldTier: false        # required when extraEnv enables an S3 cold tier
+
   # Local mode — per-node PVCs + peer replication.
   local:
     storageClass: ""     # fallback for roles that don't set their own
 ```
+
+#### Private CA for S3
+
+<Callout type="info" title="Available since v27.01.1">
+`storage.s3CaBundle` gives Arc a CA bundle for an S3 store whose certificate
+comes from a private CA, such as an on-prem MinIO or SeaweedFS, or a
+TLS-intercepting proxy. An Arc image older than 27.01.1 ignores it.
+</Callout>
+
+The chart mounts the bundle from an existing Secret or ConfigMap, read-only,
+on the writer, reader and compactor at `/etc/arc/s3-ca/<key>`. For an S3
+primary it passes the file as
+[`storage.s3_ca_cert_file`](/arc-enterprise/configuration/overview/#private-ca-s3_ca_cert_file),
+which Arc's S3 writes and its queries both trust.
+
+```bash
+kubectl -n arc create configmap s3-ca --from-file=ca.crt=./ca.crt
+```
+
+```yaml
+storage:
+  mode: shared
+  shared:
+    external: true
+    endpoint: https://minio.corp.internal:9000
+    credentials:
+      existingSecret: arc-s3-credentials   # keys: access-key, secret-key
+  s3CaBundle:
+    existingConfigMap: s3-ca   # or existingSecret
+    key: ca.crt                # OpenShift's injected bundle uses ca-bundle.crt
+```
+
+- **The bundle replaces the system trust store.** Every store that shares it
+  needs its roots in it. For a public-certificate store, a private primary
+  next to an AWS cold tier, or a GCS primary with an S3 cold tier (Arc's query
+  engine keeps one bundle, used for `gs://` reads too), add the public roots:
+  `cat /etc/ssl/certs/ca-certificates.crt <private-ca.pem> > ca.crt`.
+- **An S3 cold tier** enabled through the roles' `extraEnv` needs
+  `s3CaBundle.coldTier: true`. The chart then sets
+  `tiered_storage.cold.s3_ca_cert_file` to the same file, and also
+  `storage.s3_ca_cert_file` when primary storage is S3: Arc requires both to
+  name the same file. The chart detects a cold tier from literal values only
+  (`true`, `1`, `t`); one enabled through `valueFrom` is not seen, and Arc
+  then refuses to start without `coldTier`.
+- **Roll every pod after changing the bundle**, for example
+  `kubectl -n arc rollout restart statefulset <release>-arc-enterprise-writer`
+  and likewise for the reader and compactor. The bundle is mounted as a
+  single file, which updates only when a container restarts; Arc loads it
+  once in any case.
+- **The chart refuses at render time:**
+  - both a Secret and a ConfigMap;
+  - `coldTier` without a bundle;
+  - a bundle nothing reads, without `coldTier`: the bundled SeaweedFS (plain
+    HTTP), local storage mode, or a GCS primary;
+  - without `coldTier`, a plain-HTTP primary: an `http://` endpoint, or one
+    written without a scheme while `useSSL` is false;
+  - `ARC_STORAGE_S3_CA_CERT_FILE` or `ARC_TIERED_STORAGE_COLD_S3_CA_CERT_FILE`
+    in a role's `extraEnv`;
+  - an S3 cold tier in `extraEnv` without `coldTier`.
+- **Troubleshooting.** Pods stuck in `ContainerCreating` point to the mount:
+  `kubectl -n arc describe pod <pod>` shows a missing Secret, ConfigMap or
+  key. Pods in `CrashLoopBackOff` point to the bundle, and the Arc log names
+  the problem.
 
 ### Bundled MinIO
 
