@@ -97,6 +97,8 @@ client trusts, for a store whose certificate comes from a private CA.
 - Arc checks the file at startup: it must exist and hold only PEM
   `CERTIFICATE` blocks that parse, or Arc refuses to start and names the key.
   On a target that is not `s3` or `minio` the key is ignored with a warning.
+- A relative path resolves against Arc's working directory. Arc loads the
+  bundle when it starts: restart it after changing the file.
 - Restoring `arc.toml` from a backup (`restore_config`) does not restore the
   bundle: put it in place on a new host first.
 - The edge-sync relay takes the same key on `[edge_sync.spoke.relay]` and
