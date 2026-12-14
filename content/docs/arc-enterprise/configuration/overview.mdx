@@ -384,7 +384,7 @@ Set `s3_endpoint` so writes and queries use one endpoint.
 
 <Callout type="warn" title="Before v27.01.1: IP-address endpoints and dotted bucket names need path style">
 With `s3_path_style = false`, an endpoint whose host is an IP address, or a bucket name that cannot be a DNS label (a dot, upper case, under three characters), makes the AWS SDK fall back to path-style addressing for writes.
-Before v27.01.1, queries kept virtual-host style: they failed to resolve the host, or returned no rows.
+Before v27.01.1, queries kept virtual-host style: they failed to resolve the host (a custom endpoint), failed the certificate check (AWS), or returned no rows.
 Set `s3_path_style = true` for such stores on those versions; MinIO and SeaweedFS need it anyway.
 Since v27.01.1, queries use the addressing the writes use ([#2058](https://github.com/Basekick-Labs/arc/issues/2058)).
 </Callout>
