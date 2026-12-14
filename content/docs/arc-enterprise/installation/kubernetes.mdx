@@ -542,10 +542,52 @@ storage:
       accessKey: ""
       secretKey: ""
 
+  # Private CA for S3 (27.01.1+): see "Private CA for S3" below.
+  s3CaBundle:
+    existingSecret: ""     # a Secret holding the PEM bundle, or
+    existingConfigMap: ""  # a ConfigMap (one of the two)
+    key: ca.crt
+    coldTier: false        # also for an S3 cold tier set in extraEnv
+
   # Local mode — per-node PVCs + peer replication.
   local:
     storageClass: ""     # fallback for roles that don't set their own
 ```
+
+#### Private CA for S3
+
+<Callout type="info" title="Available since v27.01.1">
+`storage.s3CaBundle` hands Arc a CA bundle for an S3 store whose certificate comes from a private CA, such as an on-prem MinIO or SeaweedFS, or a TLS-intercepting proxy.
+</Callout>
+
+The chart mounts the bundle from an existing Secret or ConfigMap, read-only, on the writer, reader and compactor at `/etc/arc/s3-ca/<key>`.
+It passes the file as [`storage.s3_ca_cert_file`](/arc-enterprise/configuration/overview/#private-ca-s3_ca_cert_file), which Arc's S3 writes and its queries both trust.
+
+```bash
+kubectl create configmap s3-ca --from-file=ca.crt=./ca.crt
+```
+
+```yaml
+storage:
+  mode: shared
+  shared:
+    external: true
+    endpoint: https://minio.corp.internal:9000
+  s3CaBundle:
+    existingConfigMap: s3-ca   # or existingSecret
+    key: ca.crt                # OpenShift's injected bundle uses ca-bundle.crt
+```
+
+- **The bundle replaces the system trust store.** For a store with a public certificate, put the public roots in the same bundle. The same goes for a GCS primary with an S3 cold tier: Arc's query engine keeps one bundle and uses it for `gs://` reads too.
+- **An S3 cold tier**, enabled through the roles' `extraEnv`, needs `s3CaBundle.coldTier: true`. The chart then sets `tiered_storage.cold.s3_ca_cert_file` to the same file, plus the primary key when primary storage is S3: Arc requires both to name the same file.
+- **Roll every pod after changing the bundle** (`kubectl rollout restart statefulset ...`). It is mounted as a single file, which updates only when a container restarts; Arc loads it once in any case.
+- **The chart refuses at render time:**
+  - both a Secret and a ConfigMap;
+  - `coldTier` without a bundle;
+  - a bundle nothing would read, on the bundled store (plain HTTP) or an `http://` endpoint;
+  - the same variables in a role's `extraEnv`;
+  - an S3 cold tier in `extraEnv` without `coldTier`.
+- **Troubleshooting:** pods stuck in `ContainerCreating` point to the mount (`kubectl describe pod`: a missing Secret, ConfigMap or key); `CrashLoopBackOff` points to the bundle, and the Arc log names the problem.
 
 ### Bundled MinIO
 
