@@ -60,6 +60,7 @@ s3_region = "us-east-1"
 s3_endpoint = ""                # set for MinIO/SeaweedFS
 s3_use_ssl = true
 s3_path_style = false           # true for MinIO/SeaweedFS
+# s3_ca_cert_file = "/etc/arc/backup-ca.pem"   # a private CA (27.01.1+)
 # prefer the environment for credentials:
 #   ARC_BACKUP_TARGETS_MAIN_S3_ACCESS_KEY
 #   ARC_BACKUP_TARGETS_MAIN_S3_SECRET_KEY
@@ -82,6 +83,24 @@ backup bucket; a retention policy does not, because it stops a backup from
 being deleted and a partial one from being cleaned up, and Arc warns about it
 at startup. A target whose bucket does not exist fails the backup rather than
 completing it.
+
+### Private CA for an S3 target
+
+<Callout type="info" title="Available since v27.01.1">
+`s3_ca_cert_file` on an S3 target names a PEM bundle that the target's S3
+client trusts, for a store whose certificate comes from a private CA.
+</Callout>
+
+- The bundle replaces the system trust store and `AWS_CA_BUNDLE` for that
+  target, as [`storage.s3_ca_cert_file`](/arc/configuration/overview/#private-ca-s3_ca_cert_file)
+  does for primary storage. Each target may name its own file.
+- Arc checks the file at startup: it must exist and hold only PEM
+  `CERTIFICATE` blocks that parse, or Arc refuses to start and names the key.
+  On a target that is not `s3` or `minio` the key is ignored with a warning.
+- Restoring `arc.toml` from a backup (`restore_config`) does not restore the
+  bundle: put it in place on a new host first.
+- The edge-sync relay takes the same key on `[edge_sync.spoke.relay]` and
+  `[edge_sync.import.relay]`.
 
 ### A different target per database
 
