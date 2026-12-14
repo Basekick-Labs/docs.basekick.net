@@ -332,11 +332,33 @@ queries.
 <Callout type="info" title="How `s3_use_ssl` applies">
 `s3_use_ssl` sets the scheme only for an `s3_endpoint` written **without** one, such as `minio:9000`.
 An endpoint written with `https://` or `http://`, for example `https://<account>.r2.cloudflarestorage.com`, is used with that scheme.
-With no `s3_endpoint` (AWS), Arc uses HTTPS.
+With no endpoint at all (none configured, none in the [AWS environment](#endpoint-from-the-aws-environment), no `DUCKDB_S3_ENDPOINT`), the store is AWS and Arc uses HTTPS.
 Since **v27.01.1** this holds for writes and query reads alike.
+</Callout>
 
-The one exception is no `s3_endpoint` with `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3` or `DUCKDB_S3_ENDPOINT` set in the environment: there `s3_use_ssl` still sets the query scheme.
-`AWS_ENDPOINT_URL[_S3]` steers writes only, and Arc logs a warning at startup; set `s3_endpoint` so writes and queries use one endpoint ([#2046](https://github.com/Basekick-Labs/arc/issues/2046)).
+#### Endpoint from the AWS environment
+
+<Callout type="info" title="Available since v27.01.1">
+With `s3_endpoint` empty, Arc uses the endpoint the AWS SDK resolves, for writes and queries alike ([#2046](https://github.com/Basekick-Labs/arc/issues/2046)).
+</Callout>
+
+- The AWS SDK reads `AWS_ENDPOINT_URL_S3` first, then `AWS_ENDPOINT_URL`, then the AWS profile's `endpoint_url` or its `services` section.
+- `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` turns all of them off.
+- A configured `s3_endpoint` wins over every one of them, and over `DUCKDB_S3_ENDPOINT`.
+- The endpoint's written `http://` or `https://` sets the scheme; `s3_use_ssl` does not.
+- At startup, Arc logs at Info the endpoint queries use and where it came from: the variable, or the shared AWS config for a profile.
+- A value written without `http://` or `https://` cannot be used by the AWS SDK, so writes fail; Arc logs a warning.
+- Whenever the AWS SDK names an endpoint, Arc ignores `DUCKDB_S3_ENDPOINT`.
+- A GCS store reached through its S3-compatible API still needs its host in `s3_endpoint`.
+
+The one remaining split is `DUCKDB_S3_ENDPOINT` set when the AWS SDK names no endpoint.
+Queries follow it and writes go to AWS, `s3_use_ssl` sets the query scheme, and Arc logs a warning at startup.
+Set `s3_endpoint` so writes and queries use one endpoint.
+
+<Callout type="warn" title="Known issue: IP-address endpoints and dotted bucket names need path style">
+With `s3_path_style = false`, an endpoint whose host is an IP address, or a bucket name containing a dot, makes the AWS SDK fall back to path-style addressing for writes, while queries keep virtual-host style.
+This applies to a configured endpoint as well, and is open in v27.01.1 ([#2058](https://github.com/Basekick-Labs/arc/issues/2058)).
+Set `s3_path_style = true` for such stores; MinIO and SeaweedFS need it anyway.
 </Callout>
 
 <Callout type="warn" title="Before v27.01.1: an `https://` endpoint is queried over plain HTTP">
@@ -346,6 +368,13 @@ On Cloudflare R2 and other HTTPS-only stores, every query then fails with `HTTP 
 
 Upgrading to v27.01.1 moves those queries to HTTPS.
 If your store's certificate comes from a private CA that Arc's S3 client trusts through `AWS_CA_BUNDLE`, queries now need that CA too ([#2045](https://github.com/Basekick-Labs/arc/issues/2045)): set [`s3_ca_cert_file`](#private-ca-s3_ca_cert_file), or install the CA in the operating system's trust store.
+</Callout>
+
+<Callout type="warn" title="Before v27.01.1: an endpoint from the AWS environment steered writes only">
+On earlier versions, an endpoint set only through `AWS_ENDPOINT_URL[_S3]` or a profile's `endpoint_url` reached writes, while queries went to AWS, unless `DUCKDB_S3_ENDPOINT` was also set by hand.
+
+Upgrading to v27.01.1 moves those queries to the endpoint the AWS SDK uses.
+Remove a `DUCKDB_S3_ENDPOINT` that only repeated it: Arc no longer reads it once the AWS SDK names an endpoint.
 </Callout>
 
 ### Private CA: `s3_ca_cert_file`
