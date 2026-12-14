@@ -372,8 +372,38 @@ With an `https://` endpoint, set `s3_use_ssl = true` (`ARC_STORAGE_S3_USE_SSL=tr
 On Cloudflare R2 and other HTTPS-only stores, every query then fails with `HTTP 400 Bad Request ... InvalidArgument: Authorization` ([#2039](https://github.com/Basekick-Labs/arc/issues/2039)).
 
 Upgrading to v27.01.1 moves those queries to HTTPS.
-If your store's certificate comes from a private CA that Arc's S3 client trusts through `AWS_CA_BUNDLE`, queries now need that CA in the operating system's trust store too ([#2045](https://github.com/Basekick-Labs/arc/issues/2045)); see the v27.01.1 release notes.
+If your store's certificate comes from a private CA that Arc's S3 client trusts through `AWS_CA_BUNDLE`, queries now need it too: set [`s3_ca_cert_file`](#private-ca-s3_ca_cert_file).
 </Callout>
+
+### Private CA: `s3_ca_cert_file`
+
+Since **v27.01.1**, an S3-compatible store whose TLS certificate comes from a private CA can be trusted with one setting. Examples are an on-prem MinIO or SeaweedFS, or a TLS-intercepting proxy.
+
+```toml
+[storage]
+s3_ca_cert_file = "/etc/arc/s3-ca.pem"   # ARC_STORAGE_S3_CA_CERT_FILE
+```
+
+The PEM bundle is trusted by both of Arc's S3 clients:
+- **Writes, reads and listing:** the AWS SDK client, which includes compaction and the Iceberg export.
+- **Queries:** DuckDB.
+
+Before this setting, writes could trust a private CA through `AWS_CA_BUNDLE`, but queries could not. DuckDB does not read that variable.
+
+<Callout type="warn" title="The bundle replaces the system trust store">
+The file is the **only** set of roots Arc trusts for that store, in both clients. It does not add to the system store.
+
+A bundle holding only a private CA breaks any S3 endpoint with a public certificate that shares it, for example an AWS cold tier next to a private primary. When public roots are needed too, put both in one file:
+
+```bash
+cat /etc/ssl/certs/ca-certificates.crt private-ca.pem > /etc/arc/s3-ca.pem
+```
+</Callout>
+
+- **Checked at startup.** The file must exist and contain only PEM `CERTIFICATE` blocks that parse; otherwise Arc refuses to start. A relative path resolves against Arc's working directory.
+- **One bundle for every S3 query.** DuckDB holds a single CA bundle. When the [cold tier](/arc-enterprise/data-lifecycle/tiered-storage/) is also S3, `tiered_storage.cold.s3_ca_cert_file` must name the same file, or Arc refuses to start. A GCS tier shares the bundle too, and Arc logs a warning.
+- **Restart after changing the file.** DuckDB keeps the path with symlinks resolved. With a Kubernetes secret volume, a secret update makes S3 queries fail until the pod restarts.
+- **Not covered:** backup targets and the edge-sync relay still use `AWS_CA_BUNDLE` ([#2051](https://github.com/Basekick-Labs/arc/issues/2051)). AWS credential calls and Glue keep the system trust store.
 
 ## Key configuration areas
 
