@@ -83,7 +83,7 @@ s3_path_style = false
 # s3_ca_cert_file = ""        # private CA bundle; must name the same file as storage.s3_ca_cert_file when primary storage is S3 too
 ```
 
-`s3_use_ssl` applies only to a cold `s3_endpoint` written without a scheme. An endpoint written with `https://` or `http://` uses that scheme; with no endpoint (AWS), Arc uses HTTPS, unless `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3` or `DUCKDB_S3_ENDPOINT` is set in the environment. Since v27.01.1, query reads follow the same rule as writes ([arc#2039](https://github.com/Basekick-Labs/arc/issues/2039)).
+`s3_use_ssl` applies only to a cold `s3_endpoint` written without a scheme. An endpoint written with `https://` or `http://` uses that scheme; with no endpoint, an endpoint the AWS SDK finds in `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` or a profile is used, and otherwise AWS over HTTPS. Since v27.01.1, query reads follow the same rule as writes ([arc#2039](https://github.com/Basekick-Labs/arc/issues/2039), [arc#2046](https://github.com/Basekick-Labs/arc/issues/2046)); see [S3 endpoint scheme](/arc-enterprise/configuration/overview/#s3-endpoint-scheme-and-s3_use_ssl) for the `DUCKDB_S3_ENDPOINT` exception.
 
 For a cold store behind a private CA, set `s3_ca_cert_file` (`ARC_TIERED_STORAGE_COLD_S3_CA_CERT_FILE`) to a PEM bundle. It replaces the system trust store for the cold tier's S3 client and for all S3 queries. See [Private CA](/arc-enterprise/configuration/overview/#private-ca-s3_ca_cert_file), including why it must name the same file as `storage.s3_ca_cert_file` when primary storage is S3 too.
 
