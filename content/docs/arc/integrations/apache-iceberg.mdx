@@ -73,7 +73,7 @@ Tables land under the storage root, at `s3://my-arc-bucket/prod/arc_<database>.d
 
 - **Credentials:** the export uses Arc's own S3 credentials and renews them the same way Arc does: static keys, the default chain, IRSA on EKS, or an assumed role. No credential is written into Iceberg metadata, the catalog or the logs.
 - **Endpoint:** `storage.s3_endpoint` and `storage.s3_path_style` apply to the export too. The `AWS_S3_ENDPOINT` environment variable does not change where it writes.
-- **Readers:** readers need their own read access to the bucket.
+- **Readers:** readers need their own read access to the bucket. Arc writes metadata and manifests without encryption headers, so they take the bucket default encryption like the data files: on an SSE-KMS bucket every reader (DuckDB, PyIceberg, Spark, Athena, Databricks and the rest) also needs `kms:Decrypt` on its key, or the metadata read itself fails with HTTP 403.
 - **Enabling on an existing deployment:** the first pass registers every existing data file. It reads each file's footer twice (two ranged GETs, never the whole object). After a restart, an unchanged table reads no footers.
 
 ## Reading the tables
