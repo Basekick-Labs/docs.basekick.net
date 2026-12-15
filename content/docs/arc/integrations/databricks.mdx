@@ -78,8 +78,6 @@ Databricks reads Glue and S3 by assuming an IAM role in your account. Create one
 }
 ```
 
-**SSE-KMS bucket:** if Arc's bucket encrypts by default with SSE-KMS, add `kms:Decrypt` on its key, and `kms:GenerateDataKey` plus `kms:Decrypt` on the scratch bucket's key if that bucket uses SSE-KMS too, for example `{ "Effect": "Allow", "Action": "kms:Decrypt", "Resource": "arn:aws:kms:<region>:<account>:key/<key-id>" }`. Arc writes data and Iceberg metadata under the bucket default encryption, so without it the first metadata read fails with HTTP 403. See [Required IAM permissions](/arc/configuration/overview/#required-iam-permissions).
-
 The last statement lets the role assume itself, which Unity Catalog requires. IAM needs a trust policy when you create the role; start with Unity Catalog's role and a placeholder external ID, and replace it with the one Databricks shows in the next step:
 
 ```json
@@ -95,6 +93,14 @@ The last statement lets the role assume itself, which Unity Catalog requires. IA
 ```
 
 That ARN is Unity Catalog's role on AWS commercial regions; the dialog in step 3 shows the one for your workspace.
+
+**If Arc's bucket uses SSE-KMS with a customer-managed key, readers also need `kms:Decrypt` on that key.** Arc's data files and Iceberg metadata take the bucket's default encryption, so without it reads fail with HTTP 403. If the scratch bucket uses SSE-KMS too, the role needs `kms:GenerateDataKey` and `kms:Decrypt` on its key, and Databricks asks for the role in that key's policy. Add this statement, and check that the key policy allows the role (the default key policy does, through IAM); see [Required IAM permissions](/arc/configuration/overview/#required-iam-permissions).
+
+```json
+{ "Effect": "Allow",
+  "Action": "kms:Decrypt",
+  "Resource": "arn:aws:kms:us-east-1:123456789012:key/<key-id>" }
+```
 
 <Callout type="warn" title="Read-only on Arc's bucket">
 Keep Databricks read-only on Arc's bucket. Glue accepts writes, and a `DROP TABLE … PURGE`, `VACUUM` or orphan-file cleanup through it deletes the data files the table names, which are Arc's own files.
