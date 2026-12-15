@@ -78,6 +78,8 @@ Databricks reads Glue and S3 by assuming an IAM role in your account. Create one
 }
 ```
 
+**SSE-KMS bucket:** if Arc's bucket encrypts by default with SSE-KMS, add `kms:Decrypt` on its key, and `kms:GenerateDataKey` plus `kms:Decrypt` on the scratch bucket's key if that bucket uses SSE-KMS too, for example `{ "Effect": "Allow", "Action": "kms:Decrypt", "Resource": "arn:aws:kms:<region>:<account>:key/<key-id>" }`. Arc writes data and Iceberg metadata under the bucket default encryption, so without it the first metadata read fails with HTTP 403. See [Required IAM permissions](/arc/configuration/overview/#required-iam-permissions).
+
 The last statement lets the role assume itself, which Unity Catalog requires. IAM needs a trust policy when you create the role; start with Unity Catalog's role and a placeholder external ID, and replace it with the one Databricks shows in the next step:
 
 ```json

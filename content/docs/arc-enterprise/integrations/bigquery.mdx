@@ -59,6 +59,8 @@ BigQuery Omni reaches AWS by assuming a role with a Google web identity. Create 
 }
 ```
 
+**SSE-KMS bucket:** if Arc's bucket encrypts by default with SSE-KMS, add `kms:Decrypt` on its key, for example `{ "Effect": "Allow", "Action": "kms:Decrypt", "Resource": "arn:aws:kms:<region>:<account>:key/<key-id>" }`. Arc writes data and Iceberg metadata under the bucket default encryption, so without it the first metadata read fails with HTTP 403. See [Required IAM permissions](/arc/configuration/overview/#required-iam-permissions).
+
 Its trust policy names Google as a federated principal; the identity comes from the connection in the next step, so start with a placeholder:
 
 ```json

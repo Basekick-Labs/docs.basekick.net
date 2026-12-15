@@ -176,7 +176,12 @@ Primary-S3 **query** reads via the credential chain require Arc **26.06.2** or
 later. On 26.06.1 IRSA authenticates writes but not query reads — the chart's
 default `image.tag` (its appVersion) is already newer; if you pin it, pin 26.06.2 or later. The IAM role's
 trust policy must permit the cluster OIDC provider + this ServiceAccount, and
-the role needs `s3:GetObject`/`PutObject`/`ListBucket` on the bucket. When the
+the role needs `s3:ListBucket` on the bucket and `s3:GetObject`, `s3:PutObject`,
+`s3:DeleteObject` and `s3:AbortMultipartUpload` on its objects (plus
+`kms:GenerateDataKey` and `kms:Decrypt` on the key of an SSE-KMS bucket; see
+[Required IAM permissions](/arc-enterprise/configuration/overview/#required-iam-permissions)).
+Since v27.01.1, Arc checks at startup that it can write and refuses to start if
+it cannot. When the
 chart creates the ServiceAccount, the install fails if the
 `eks.amazonaws.com/role-arn` annotation is missing.
 </Callout>

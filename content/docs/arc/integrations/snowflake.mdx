@@ -70,6 +70,8 @@ Snowflake reads Arc's bucket by assuming an IAM role in your account. Create one
 }
 ```
 
+**SSE-KMS bucket:** if Arc's bucket encrypts by default with SSE-KMS, add `kms:Decrypt` on its key, for example `{ "Effect": "Allow", "Action": "kms:Decrypt", "Resource": "arn:aws:kms:<region>:<account>:key/<key-id>" }`. Arc writes data and Iceberg metadata under the bucket default encryption, so without it the first metadata read fails with HTTP 403. See [Required IAM permissions](/arc/configuration/overview/#required-iam-permissions).
+
 IAM needs a trust policy when you create the role. Start with a placeholder, and replace it in the next step with the values Snowflake gives you:
 
 ```json

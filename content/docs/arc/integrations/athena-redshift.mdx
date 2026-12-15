@@ -158,6 +158,8 @@ The role's policy:
 }
 ```
 
+**SSE-KMS bucket:** if Arc's bucket encrypts by default with SSE-KMS, add `kms:Decrypt` on its key, for example `{ "Effect": "Allow", "Action": "kms:Decrypt", "Resource": "arn:aws:kms:<region>:<account>:key/<key-id>" }`. Arc writes data and Iceberg metadata under the bucket default encryption, so without it the first metadata read fails with HTTP 403. See [Required IAM permissions](/arc/configuration/overview/#required-iam-permissions).
+
 Its trust policy lets `redshift.amazonaws.com` and `redshift-serverless.amazonaws.com` assume it. Make it the namespace's default role to use `IAM_ROLE default`.
 
 ## Keeping it current
