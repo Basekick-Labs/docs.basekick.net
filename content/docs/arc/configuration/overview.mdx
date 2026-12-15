@@ -418,7 +418,7 @@ cat /etc/ssl/certs/ca-certificates.crt <private-ca.pem> > /etc/arc/s3-ca.pem
 
 On S3, the credentials Arc uses need `s3:ListBucket` on the bucket, and `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and `s3:AbortMultipartUpload` on its objects. Arc uses multipart uploads for files over 16 MiB; without `s3:AbortMultipartUpload`, a failed upload leaves billed parts behind.
 
-If the bucket encrypts by default with **SSE-KMS**, the same principal also needs `kms:GenerateDataKey` (to write) and `kms:Decrypt` (to read, and for multipart uploads) on the bucket's KMS key.
+If the bucket encrypts by default with **SSE-KMS** under a customer-managed key, the same principal also needs `kms:GenerateDataKey` (to write) and `kms:Decrypt` (to read, and for multipart uploads) on that key, and the key policy must allow the principal; the default key policy does, by delegating to IAM. With the AWS-managed `aws/s3` key, the S3 permissions alone are enough.
 
 ```json
 {
@@ -434,7 +434,7 @@ If the bucket encrypts by default with **SSE-KMS**, the same principal also need
 }
 ```
 
-Arc does not encrypt the data it stores. Encryption at rest is the store's own: SSE-S3 or SSE-KMS on S3, Microsoft-managed or customer-managed keys on Azure, Google-managed keys or CMEK on GCS. Arc sends no encryption headers, so every object it writes, Iceberg metadata included, takes the bucket default. Engines that read Arc's [Iceberg tables](/arc/integrations/apache-iceberg/#on-s3) straight from an SSE-KMS bucket need `kms:Decrypt` too.
+Arc does not encrypt the data it stores. Encryption at rest is the store's own: SSE-S3 or SSE-KMS on S3, Microsoft-managed or customer-managed keys on Azure, Google-managed keys or CMEK on GCS. Arc sends no encryption headers, so every object it writes, Iceberg metadata included, takes the bucket default. Engines that read Arc's [Iceberg tables](/arc/integrations/apache-iceberg/#on-s3) straight from a bucket encrypted under a customer-managed key need `kms:Decrypt` on it too.
 
 ### Startup write check
 
