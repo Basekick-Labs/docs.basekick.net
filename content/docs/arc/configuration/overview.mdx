@@ -445,7 +445,7 @@ On every backend (local, S3, Azure, GCS), each node that writes checks the store
 - [Cluster](/arc-enterprise/configuration/clustering/) readers on a shared object store skip the check (Arc Enterprise).
 - A policy scoped by key must allow `s3:PutObject` and `s3:GetObject` on `_arc_write_check/*` under the bucket's prefix (or at the bucket root when no prefix is set). Allow `s3:DeleteObject` there, and `s3:ListBucket` on that prefix, to let Arc clean up probe objects; without them it only logs a warning.
 - The [cold tier](/arc-enterprise/data-lifecycle/tiered-storage/) (Arc Enterprise) gets the same check. When the cold store refuses, Arc starts anyway, but migration to cold and reconciliation are off on that node until a restart: manual migrations and reconciliations answer `503`, and `GET /api/v1/tiering/status` reports the reason in `cold_writes_blocked`. A cold store that is only unreachable at boot blocks nothing.
-- Since v27.01.1, backup destinations and the edge-sync relay bucket get the same check, in the background: a failure is logged, and refuses nothing. See [Destination write check](/arc/operations/backup-restore/#destination-write-check).
+- Since v27.01.1, backup destinations and the edge-sync relay bucket get the same check, in the background: a failure is logged and blocks nothing. See [Destination write check](/arc/operations/backup-restore/#destination-write-check).
 
 To start without the check, for a deliberately read-only node or a store that must not see a probe object (it is on by default, and the key turns off the cold-tier, backup and relay checks too):
 
