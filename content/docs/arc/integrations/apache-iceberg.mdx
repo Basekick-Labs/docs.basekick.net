@@ -73,7 +73,7 @@ Tables land under the storage root, at `s3://my-arc-bucket/prod/arc_<database>.d
 
 - **Credentials:** the export uses Arc's own S3 credentials and renews them the same way Arc does: static keys, the default chain, IRSA on EKS, or an assumed role. No credential is written into Iceberg metadata, the catalog or the logs.
 - **Endpoint:** `storage.s3_endpoint` and `storage.s3_path_style` apply to the export too. The `AWS_S3_ENDPOINT` environment variable does not change where it writes.
-- **Readers:** readers need their own read access to the bucket.
+- **Readers:** readers need their own read access to the bucket. Arc writes metadata and manifests without encryption headers, so they take the bucket default encryption like the data files: on an SSE-KMS bucket every reader (DuckDB, PyIceberg, Spark, Athena, Databricks and the rest) also needs `kms:Decrypt` on its key, or the metadata read itself fails with HTTP 403.
 - **Enabling on an existing deployment:** the first pass registers every existing data file. It reads each file's footer twice (two ranged GETs, never the whole object). After a restart, an unchanged table reads no footers.
 
 ## Reading the tables
@@ -261,7 +261,6 @@ CREATE DATABASE arc_linked
 
 - **Tokens:** give each engine a token with read permission only, never an admin token. The engine stores it, and some engines record it in their query history.
 - **Permissions:** a token sees only the namespaces and tables it can read. A table it cannot read answers 404, as if it did not exist. Arc's permissions decide what the catalog lists, not who can read the bucket.
-- **Encrypted buckets:** Arc writes the metadata and manifests without encryption headers, so they take the bucket default encryption like the data files. With SSE-KMS, every engine that reads the bucket needs `kms:Decrypt` on its key; without it, the metadata read itself fails with HTTP 403.
 - **Errors:** when storage or Arc's permission store cannot be read, the catalog answers `503`, never a shorter list. A table whose current version cannot be served also answers `503`. The cause is in Arc's log.
 - **Listings** are cached for 30 seconds. A new table appears within that time; loads are never cached.
 - **Clusters:** on a shared bucket every node can answer. With node-local storage only the node running the export can; the others answer `503`.

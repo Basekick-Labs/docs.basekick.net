@@ -87,6 +87,8 @@ s3_path_style = false
 
 For a cold store behind a private CA, set `s3_ca_cert_file` (`ARC_TIERED_STORAGE_COLD_S3_CA_CERT_FILE`) to a PEM bundle. It replaces the system trust store for the cold tier's S3 client and for all S3 queries. See [Private CA](/arc-enterprise/configuration/overview/#private-ca-s3_ca_cert_file), including why it must name the same file as `storage.s3_ca_cert_file` when primary storage is S3 too.
 
+Since v27.01.1, Arc checks at startup that the cold store takes a write and serves it back. When it refuses (for example a bucket whose SSE-KMS key Arc may not use), migration to cold and reconciliation stay off on that node until a restart, files stay hot, and `GET /api/v1/tiering/status` reports why in `cold_writes_blocked`. See [Startup write check](/arc-enterprise/configuration/overview/#startup-write-check).
+
 Cold objects are written with no storage class set, so they land in S3 Standard, and are queried in place. Arc has no storage-class setting, deliberately; see [Best practices](#best-practices). Keep bucket lifecycle rules off the cold prefix: a transition to `GLACIER` or `DEEP_ARCHIVE` makes those files unreadable to queries until restored.
 
   </Tab>
