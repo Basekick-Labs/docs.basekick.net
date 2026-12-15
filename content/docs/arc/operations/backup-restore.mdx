@@ -113,7 +113,7 @@ from a private CA (environment: `ARC_BACKUP_TARGETS_<NAME>_S3_CA_CERT_FILE`).
 
 ### Destination write check
 
-Since v27.01.1, Arc checks each backup destination when it starts. It writes a
+Since 27.01.1, Arc checks each backup destination when it starts. It writes a
 small object under `_arc_write_check/` inside the destination's prefix, reads
 it back and deletes it. A destination that refuses is found at once instead of
 by the first backup: a bucket whose SSE-KMS key Arc may not use, a policy that
