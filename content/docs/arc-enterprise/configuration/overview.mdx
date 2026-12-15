@@ -458,7 +458,8 @@ Every node that writes checks the store before it accepts any data. It writes a 
 - Transient errors are retried first.
 - A store that refuses the delete (WORM, Object Lock) only logs a warning.
 - Cluster readers on a shared object store skip the check.
-- The cold tier gets the same check; a failure there turns migration to cold off instead of stopping Arc.
+- A policy scoped by key must allow `PutObject`, `GetObject` and `DeleteObject` on `<prefix>/_arc_write_check/*`.
+- The cold tier gets the same check. When the cold store refuses, migration to cold is off on that node until a restart, instead of stopping Arc; a cold store that is only unreachable at boot blocks nothing.
 
 Set `storage.startup_write_check = false` (`ARC_STORAGE_STARTUP_WRITE_CHECK=false`) for a deliberately read-only node.
 
