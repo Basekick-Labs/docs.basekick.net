@@ -1481,6 +1481,8 @@ See [Backup & Restore](/arc/operations/backup-restore/) for full documentation.
 | `POST` | `/api/v1/backup` | Trigger a full backup (async, returns 202) |
 | `GET` | `/api/v1/backup` | List all available backups |
 | `GET` | `/api/v1/backup/status` | Progress of active operation |
+| `GET` | `/api/v1/backup/targets` | Each backup destination with its last write check (v27.01.1+) |
+| `POST` | `/api/v1/backup/targets/check` | Re-check every destination now, or one with `?target=<name>` (v27.01.1+) |
 | `GET` | `/api/v1/backup/:id` | Get backup manifest |
 | `DELETE` | `/api/v1/backup/:id` | Delete a backup |
 | `POST` | `/api/v1/backup/restore` | Restore from a backup (async, requires `confirm: true`) |

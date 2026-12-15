@@ -61,6 +61,7 @@ s3_endpoint = ""                # set for MinIO/SeaweedFS
 s3_use_ssl = true
 s3_path_style = false           # true for MinIO/SeaweedFS
 # s3_ca_cert_file = ""          # 27.01.1+; a private CA's PEM bundle
+# startup_write_check = true    # 27.01.1+; probe it at startup
 # prefer the environment for credentials:
 #   ARC_BACKUP_TARGETS_MAIN_S3_ACCESS_KEY
 #   ARC_BACKUP_TARGETS_MAIN_S3_SECRET_KEY
@@ -109,6 +110,52 @@ from a private CA (environment: `ARC_BACKUP_TARGETS_<NAME>_S3_CA_CERT_FILE`).
   and `[edge_sync.import.relay]` (`ARC_EDGE_SYNC_SPOKE_RELAY_S3_CA_CERT_FILE`,
   `ARC_EDGE_SYNC_IMPORT_RELAY_S3_CA_CERT_FILE`), checked while that side is
   enabled.
+
+### Destination write check
+
+Since 27.01.1, Arc checks each backup destination when it starts. It writes a
+small object under `_arc_write_check/` inside the destination's prefix, reads
+it back and deletes it. A destination that refuses is found at once instead of
+by the first backup: a bucket whose SSE-KMS key Arc may not use, a policy that
+denies writes, an unwritable local directory.
+
+- The startup check runs in the background and blocks nothing: Arc starts, and
+  backups to a failing destination fail with the same error until it is fixed.
+  The log names the step that failed, at `error` level (`warn` for a timeout or
+  a 5xx), and for an SSE-KMS denial the missing `kms:` action.
+- On a cluster only writers check at startup; readers and compactors run no
+  backups. An on-demand check runs on whichever node answers it.
+- `GET /api/v1/backup/targets` lists each destination with its last check:
+  `ok`, `failed` (the step and its class, plus what to grant for an SSE-KMS
+  denial), `skipped`, `running` or `not_run`.
+- `POST /api/v1/backup/targets/check` re-checks without a restart and answers
+  `{"ok": ..., "results": [...]}`. Without `?target` it checks every
+  destination; `?target=<name>` checks one; an empty `?target=` checks
+  `backup.local_path` alone. An unknown name answers `404` with the valid
+  names. A destination whose startup check is still running is reported as
+  `running`, so `ok` is false until it finishes. The call can take about two
+  minutes on a slow store, longer than many reverse proxies wait.
+- A policy scoped by key must allow `s3:PutObject` and `s3:GetObject` on
+  `_arc_write_check/*` under the destination's prefix, or the check reports a
+  failure for a destination whose backups would work. Without `s3:DeleteObject`
+  and `s3:ListBucket` there the check still passes; Arc only warns that it
+  cannot clean up the probe objects.
+- `startup_write_check = false` on a target skips it at startup, for a WORM or
+  Object-Lock bucket where each probe would stay locked
+  (`ARC_BACKUP_TARGETS_<NAME>_STARTUP_WRITE_CHECK`).
+  `storage.startup_write_check = false` skips every startup check, and is the
+  only switch for `backup.local_path`, which has no per-target key.
+- The edge-sync bucket relay gets the same check on each enabled side, under
+  the relay's `s3_prefix`: the spoke probes under `<s3_prefix><spoke_id>/`,
+  the import side at `<s3_prefix>`. Each side takes its own key:
+  `[edge_sync.spoke.relay]` (`ARC_EDGE_SYNC_SPOKE_RELAY_STARTUP_WRITE_CHECK`)
+  and `[edge_sync.import.relay]`
+  (`ARC_EDGE_SYNC_IMPORT_RELAY_STARTUP_WRITE_CHECK`).
+
+```bash
+curl -X POST "http://localhost:8000/api/v1/backup/targets/check?target=<name>" \
+  -H "Authorization: Bearer $ARC_TOKEN"
+```
 
 ### A different target per database
 
@@ -211,6 +258,8 @@ ARC_BACKUP_TARGETS_AUDIT_DATABASES=audit,compliance
 | `POST` | `/api/v1/backup` | Trigger a backup (async): the whole instance, or the databases named in `databases` (27.01.1+) |
 | `GET` | `/api/v1/backup` | List all available backups; an entry carries `skipped_files`, `skipped_metadata_files` and `unaddressable_files` when the backup's manifest has them, `scope` for a database-scoped backup, `cold_files` and `cold_files_excluded` when tiered storage is in play, and `targets`/`partial_view`/`unreachable_targets` for a backup split across destinations |
 | `GET` | `/api/v1/backup/status` | Progress of active operation |
+| `GET` | `/api/v1/backup/targets` | Each backup destination with its last write check (v27.01.1+) |
+| `POST` | `/api/v1/backup/targets/check` | Re-check every destination, or one with `?target=<name>` (v27.01.1+) |
 | `GET` | `/api/v1/backup/:id` | Get backup manifest; adds a `targets` array with each destination's own counts when the backup was split across more than one |
 | `DELETE` | `/api/v1/backup/:id` | Delete a backup |
 | `POST` | `/api/v1/backup/restore` | Restore from a backup (async) |
