@@ -72,6 +72,14 @@ Snowflake reads Arc's bucket by assuming an IAM role in your account. Create one
 }
 ```
 
+**If Arc's bucket uses SSE-KMS with a customer-managed key, readers also need `kms:Decrypt` on that key.** Arc's data files and Iceberg metadata take the bucket's default encryption, so without it reads fail with HTTP 403. Add this statement, and check that the key policy allows the role (the default key policy does, through IAM); see [Required IAM permissions](/arc-enterprise/configuration/overview/#required-iam-permissions).
+
+```json
+{ "Effect": "Allow",
+  "Action": "kms:Decrypt",
+  "Resource": "arn:aws:kms:us-east-1:123456789012:key/<key-id>" }
+```
+
 IAM needs a trust policy when you create the role. Start with a placeholder, and replace it in the next step with the values Snowflake gives you:
 
 ```json

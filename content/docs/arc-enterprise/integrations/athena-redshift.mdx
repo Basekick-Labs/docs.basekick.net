@@ -41,6 +41,14 @@ After the next export pass (every 5 minutes by default), each Arc database is a 
 Give Athena and Redshift read-only access to Arc's bucket. Glue accepts writes, and a `DROP TABLE … PURGE`, a `VACUUM` or an orphan-file cleanup run through it deletes the data files the table names, which are Arc's own files.
 </Callout>
 
+**If Arc's bucket uses SSE-KMS with a customer-managed key, readers also need `kms:Decrypt` on that key.** Arc's data files and Iceberg metadata take the bucket's default encryption, so without it reads fail with HTTP 403. That applies to the IAM identity you query with in Athena and in the Redshift query editor, and to the Spectrum role below. Add this statement, and check that the key policy allows the role (the default key policy does, through IAM); see [Required IAM permissions](/arc-enterprise/configuration/overview/#required-iam-permissions).
+
+```json
+{ "Effect": "Allow",
+  "Action": "kms:Decrypt",
+  "Resource": "arn:aws:kms:us-east-1:123456789012:key/<key-id>" }
+```
+
 ## 2. Athena
 
 Open **Athena → Query editor** in the region of Arc's bucket. The first time, Athena asks where to put query results: **Settings → Manage**, enter the results bucket, and **Save**:

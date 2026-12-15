@@ -144,7 +144,7 @@ Arc  ──Parquet + Iceberg metadata──▶  S3 bucket  ◀──shortcut─�
   ```
 
   The default `warehouse` layout does not work here: OneLake converts the table, then Fabric fails reading the first data file, because the data is outside the shortcut's folder. Tables created before you set the layout keep their old location; see [Table layout](/arc/integrations/apache-iceberg/#table-layout) to move one.
-- An AWS access key that can only read the bucket (`s3:ListBucket` and `s3:GetObject`).
+- An AWS access key that can only read the bucket: `s3:ListBucket`, `s3:GetBucketLocation` and `s3:GetObject`, plus `kms:Decrypt` on the bucket's key if it uses SSE-KMS with a customer-managed key (see [Required IAM permissions](/arc/configuration/overview/#required-iam-permissions)).
 - A Lakehouse created with **Lakehouse schemas** unticked.
 
 ### 1. Create the shortcut
