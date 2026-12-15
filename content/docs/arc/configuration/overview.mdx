@@ -414,6 +414,30 @@ cat /etc/ssl/certs/ca-certificates.crt <private-ca.pem> > /etc/arc/s3-ca.pem
 - **Restart after changing the file.** The S3 client loads it once at startup, and DuckDB stores the path with its symlinks resolved. A Kubernetes secret volume updates by repointing its `..data` symlink and deleting the old target, so after a secret update S3 queries fail until the pod restarts. Mount the file as a single file (`subPath`) instead, as the Arc Enterprise Helm chart's [`storage.s3CaBundle`](/arc-enterprise/installation/kubernetes/#private-ca-for-s3) does ([#2050](https://github.com/Basekick-Labs/arc/issues/2050)), and restart the pods after changing it.
 - **Backup targets and the edge-sync relay.** They take their own `s3_ca_cert_file` since v27.01.1 ([#2051](https://github.com/Basekick-Labs/arc/issues/2051)); see [Backup & restore](/arc/operations/backup-restore/#private-ca-for-an-s3-target). AWS credential calls and Glue keep `AWS_CA_BUNDLE` or the system trust store.
 
+### Required IAM permissions and the startup write check
+
+On S3, the credentials Arc uses need these actions on the bucket (and prefix): `s3:ListBucket`, `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject`. Multipart uploads add `s3:AbortMultipartUpload`.
+
+If the bucket encrypts by default with **SSE-KMS**, the same principal also needs, on the bucket's KMS key:
+- `kms:GenerateDataKey`, to write;
+- `kms:Decrypt`, to read and for multipart uploads.
+
+Engines that read Arc's [Iceberg tables](/arc/integrations/apache-iceberg/) straight from the bucket need `kms:Decrypt` too.
+
+Arc does not encrypt data itself. Encryption at rest is the bucket's default encryption: SSE-S3 or SSE-KMS on S3, the storage account's keys on Azure, Google-managed keys or CMEK on GCS. Arc sends no encryption headers, so every object it writes, including Iceberg metadata, takes the bucket default.
+
+<Callout type="info" title="Since v27.01.1: Arc checks at startup that it can write">
+Every node that writes checks the store before it accepts any data. It writes a small object under `_arc_write_check/`, reads it back and deletes it. If the write or the read fails, Arc refuses to start, and the log names the step that failed and, for an SSE-KMS denial, the missing `kms:` action.
+- Transient errors are retried first.
+- A store that refuses the delete (WORM, Object Lock) only logs a warning.
+- Cluster readers on a shared object store skip the check.
+- The cold tier gets the same check; a failure there turns migration to cold off instead of stopping Arc.
+
+Set `storage.startup_write_check = false` (`ARC_STORAGE_STARTUP_WRITE_CHECK=false`) for a deliberately read-only node.
+
+Before v27.01.1, a bucket whose KMS key Arc could not use let Arc start and acknowledge writes, and every flush then failed with HTTP 403 ([#2079](https://github.com/Basekick-Labs/arc/issues/2079)).
+</Callout>
+
 ## Enterprise licensing
 
 Licensing (the `[license]` section — license keys, boot resilience, and the
