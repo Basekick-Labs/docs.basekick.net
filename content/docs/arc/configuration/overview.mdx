@@ -475,7 +475,7 @@ Basic HTTP server settings:
 
 ```toml
 [server]
-host = ""      # bind address (default: empty = all interfaces, dual-stack IPv4 + IPv6)
+host = ""      # bind address (default: empty = all interfaces, IPv4 and IPv6)
 port = 8000    # HTTP/HTTPS port to listen on
 ```
 
@@ -485,18 +485,24 @@ port = 8000    # HTTP/HTTPS port to listen on
 The `server.host` setting is available starting from Arc v26.06.1.
 </Callout>
 
-Controls which network interface Arc binds to. The default (empty string) preserves the historical behavior of binding to all interfaces with Linux dual-stack semantics (IPv4 + IPv6-mapped addresses).
+Controls which network interface Arc binds to, for the HTTP API and the Flight SQL listener. The default (empty string) binds all interfaces, IPv4 and IPv6 (dual-stack); on a host without IPv6 it binds IPv4 alone.
 
 Common values:
 
 | Value | Effect |
 |---|---|
-| `""` (empty) | All interfaces, dual-stack (default — same as pre-26.06.1) |
+| `""` (empty) | All interfaces, IPv4 and IPv6 (default) |
+| `"::"` | Same as empty: all interfaces, IPv4 and IPv6 |
 | `"0.0.0.0"` | All interfaces, **IPv4 only** |
-| `"::"` | All interfaces, IPv6 (with IPv4-mapped on Linux) |
 | `"127.0.0.1"` | Loopback only (IPv4) — useful behind a reverse proxy |
 | `"::1"` | Loopback only (IPv6) |
 | `"192.0.2.10"` | Specific interface address |
+
+The startup log names the address bound: `[::]:8000` for the dual-stack wildcard, `0.0.0.0:8000` for IPv4 only.
+
+<Callout type="info" title="Changed in v27.01.1">
+Before v27.01.1 the empty value and `"::"` bound IPv4 only, although the log and these docs said dual-stack, and an IPv6 address such as `"::1"` failed to bind. From v27.01.1 they bind as the table says. If the host's firewall filters only IPv4, the API is now also reachable over IPv6: filter IPv6 as well, or set `host = "0.0.0.0"`. On Linux, Arc now fails to start ("address already in use") if another process holds the API port on an IPv6 address.
+</Callout>
 
 Environment variable:
 
@@ -509,7 +515,7 @@ If Arc sits behind nginx / Traefik / a Kubernetes Ingress on the same host, set 
 </Callout>
 
 <Callout type="warn" title="Choosing `0.0.0.0` disables IPv6">
-Setting `host = "0.0.0.0"` binds IPv4 only — IPv6 clients will be unable to connect. Leave the value empty (default) to keep dual-stack behavior.
+Setting `host = "0.0.0.0"` binds IPv4 only — IPv6 clients will be unable to connect, on the HTTP API and on Flight SQL. Leave the value empty (default) for dual-stack.
 </Callout>
 
 ### TLS/SSL (HTTPS)
