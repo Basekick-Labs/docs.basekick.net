@@ -596,6 +596,41 @@ If you're importing large datasets and encounter 413 errors, you can:
 
 With a limit below 32MB, a zstd body is also refused with `413` when its frame *window* (the decoder memory the encoder asks for) is larger than the limit, before it is decoded. Encoders that know the batch size, such as Node.js `zlib.zstdCompressSync`, use a window no larger than the batch, so splitting the batch fixes it. An encoder that streams without knowing the size (for example `cat batch.msgpack | zstd -19`) keeps an 8MB window however small the batch, and splitting never gets it under a smaller limit. In that case lower the encoder's window (`zstd --zstd=wlog=20` for 1MB) or raise `max_payload_size`. A window over 32MB (`--ultra`, `--long`) is always refused with `400`.
 
+### Connection cap (`server.max_connections`)
+
+The most connections the HTTP API serves at once. Over it, a plain-HTTP connection is answered `503 Service Unavailable` and closed, and a TLS connection is closed. Arc logs a warning at most once a minute while it refuses connections. The cap keeps a connection flood from using every file descriptor Arc needs for its own files.
+
+```toml
+[server]
+# max_connections = 10000   # default 0: derived from the open-file limit
+```
+
+Environment variable: `ARC_SERVER_MAX_CONNECTIONS`.
+
+**Default (`0`): derived at startup** from the process's open-file limit (on Linux and macOS):
+
+- **reserve** for Arc's own files (Parquet, the WAL, SQLite, DuckDB, outbound connections) = the larger of a quarter of the limit and `256 + 8 × database.max_connections` (an unlimited DuckDB pool counts as 64);
+- **cap** = the limit minus the reserve, but at least a quarter of the limit, and never above 262,144.
+
+| Hard open-file limit | Cap with the default (6-core host, DuckDB pool 12) |
+|---|---|
+| 1,024 | 672 |
+| 4,096 | 3,072 |
+| 65,535 (the deb/rpm systemd unit) | 49,152 |
+| 524,288 or more (systemd's default, typical Docker and Kubernetes) | 262,144 |
+
+Go raises the soft limit to just under the hard limit when Arc starts, so the hard limit is what counts (`ulimit -Hn`, `LimitNOFILE=`, `--ulimit nofile=`). The startup log shows the cap, its source, the limit and the reserve, and Arc warns when the hard limit is below 4,096. Where the limit cannot be read (a platform other than Linux or macOS), the cap is 262,144.
+
+**An explicit value** is used as set. Keep it below the open-file limit by at least `256 + 8 × database.max_connections`; Arc warns at startup when it does not.
+
+**What counts against the cap:** every open HTTP API connection, idle keep-alive ones included (up to `server.idle_timeout`, 120 s by default), as well as health probes and cluster-internal requests. While the cap is full those are refused too, and a liveness probe can restart the pod: size the limit for your keep-alive load. Flight SQL, Raft and cluster peer-fetch connections are not counted; they use the reserve.
+
+Not to be confused with `database.max_connections`, the DuckDB connection pool.
+
+<Callout type="info" title="Changed in v27.01.1">
+`server.max_connections` was added in v27.01.1 (#2089). Its default derives the cap from the open-file limit (#2093); before that, `0` meant fasthttp's limit of 262,144.
+</Callout>
+
 ### Database (query engine)
 
 Query engine connection pool and resource settings:
