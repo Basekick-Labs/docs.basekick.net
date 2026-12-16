@@ -26,7 +26,7 @@ ARC_FLIGHT_SQL_PORT=50051
 
 - With `enabled = false` (the default) Arc opens no extra port.
 - `port` must differ from `server.port`; Arc refuses to start otherwise.
-- The listener binds to `server.host`, like the HTTP API (all interfaces when it is empty).
+- The listener binds to `server.host`, like the HTTP API: all interfaces, IPv4 and IPv6, when it is empty, and IPv4 only with `"0.0.0.0"` (from v27.01.1; before, Flight SQL also listened on IPv6 with `"0.0.0.0"`).
 - TLS follows the HTTP API: with `server.tls_enabled = true` the listener uses the same certificate and key, and refuses plaintext connections.
 - With authentication on, every call needs an Arc token with read permission. The usual database and measurement permissions (RBAC) apply to every query, as do query governance and audit logging (below).
 
