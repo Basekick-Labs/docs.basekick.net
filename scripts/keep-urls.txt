@@ -24,6 +24,7 @@
 /arc-enterprise/integrations/terraform/
 /arc-enterprise/integrations/opcua/
 /arc-enterprise/integrations/opentelemetry/
+/arc-enterprise/integrations/prometheus-remote-write/
 /arc-enterprise/integrations/redpanda-connect/
 /arc-enterprise/integrations/superset/
 /arc-enterprise/integrations/telegraf/
@@ -76,6 +77,7 @@
 /arc/integrations/terraform/
 /arc/integrations/opcua/
 /arc/integrations/opentelemetry/
+/arc/integrations/prometheus-remote-write/
 /arc/integrations/redpanda-connect/
 /arc/integrations/superset/
 /arc/integrations/telegraf/
