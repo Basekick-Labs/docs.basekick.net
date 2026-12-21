@@ -77,15 +77,28 @@ auth:
 ```
 
 The chart passes the token to Arc as `ARC_AUTH_BOOTSTRAP_TOKEN`. Arc uses it only
-on first run, when no token exists yet; after that it is ignored, so changing it
-on a later upgrade does not change the admin token. The chart refuses a `value`
-shorter than 32 characters. Arc would reject it and start with no admin token.
+on first run, when no token exists yet; after that it is not installed, so changing it
+on a later upgrade does not change the admin token (from v27.01.1, Arc logs a
+warning at start when the value is not already a valid token). The chart refuses a `value`
+shorter than 32 characters. From v27.01.1, Arc refuses to start with it; earlier
+releases started with no admin token. With `existingSecret` nothing checks the
+value when the chart renders, so a short value in the Secret stops the pods at
+startup with an error that names `auth.bootstrap_token` (`CrashLoopBackOff`).
+From v27.01.1, Arc trims surrounding whitespace from the token and the chart
+measures the trimmed value, so a 31-character token followed by a newline is
+refused too. See [surrounding whitespace](/arc/configuration/authentication/#surrounding-whitespace-v27011)
+for what changed and how to recover a token an earlier release stored with a
+trailing newline.
 
 Prefer `existingSecret` in production: a `value` is stored in the Helm release
 along with the rest of your values.
 
+From v27.01.1, the log shows `INITIAL ADMIN TOKEN INSTALLED FROM CONFIGURATION`
+for a token set this way, without the value: use the one in your Secret. Earlier
+releases printed the value in the pod log.
+
 <Callout type="info" title="Arc Enterprise cluster mode (v26.06.1+)">
-In a multi-pod Arc Enterprise cluster, **only one pod prints the banner** — the Raft leader that wins the bootstrap election. Other pods log `INFO Deferring initial token bootstrap until cluster Raft proposer is wired` during startup and then `INFO Cluster auth state replication enabled — token writes now propagate via Raft` once the leader is elected. The non-leader pods silently no-op the bootstrap (they get an "already exists" response from the leader's FSM) and converge on the leader's token via Raft. The same command with `-l app.kubernetes.io/name=arc-enterprise` still works — it just returns the single banner from whichever pod won the election. See [Cluster auth replication](/arc/configuration/authentication/#cluster-auth-replication-enterprise) for the full semantics, including token-propagation behaviour and the divergence-detection error log.
+In a multi-pod Arc Enterprise cluster, **only one pod prints the banner** — the Raft leader that wins the bootstrap election. Other pods log `INFO Deferring initial token bootstrap until cluster Raft proposer is wired` during startup and then `INFO Cluster auth state replication enabled — token writes now propagate via Raft` once the leader is elected. The non-leader pods no-op the bootstrap (they get an "already exists" response from the leader's FSM) and converge on the leader's token via Raft. From v27.01.1, when `auth.bootstrapToken` is set, those pods log at `INFO` that the cluster already has an admin token and the value was not installed; that line is expected at every start. The same command with `-l app.kubernetes.io/name=arc-enterprise` still works — it just returns the single banner from whichever pod won the election. See [Cluster auth replication](/arc/configuration/authentication/#cluster-auth-replication-enterprise) for the full semantics, including token-propagation behaviour and the divergence-detection error log.
 </Callout>
 
 ## Installation methods

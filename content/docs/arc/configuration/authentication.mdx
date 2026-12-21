@@ -17,7 +17,7 @@ enabled = true                    # Enable/disable authentication
 db_path = "./data/arc.db"         # SQLite database for token storage
 cache_ttl = 300                   # Token cache TTL in seconds
 max_cache_size = 1000             # Maximum cached tokens
-bootstrap_token = ""              # Pre-set admin token value (v26.04.1+)
+bootstrap_token = ""              # Pre-set admin token value (v26.04.1+); surrounding whitespace trimmed (v27.01.1+)
 force_bootstrap = false           # Add a recovery token without removing existing ones (v26.04.1+)
 metrics_public = false            # Serve /metrics and /api/v1/metrics without a token (v27.01.1+)
 ```
@@ -28,7 +28,7 @@ export ARC_AUTH_ENABLED=true
 export ARC_AUTH_DB_PATH="./data/arc.db"
 export ARC_AUTH_CACHE_TTL=300
 export ARC_AUTH_MAX_CACHE_SIZE=1000
-export ARC_AUTH_BOOTSTRAP_TOKEN=""   # v26.04.1+
+export ARC_AUTH_BOOTSTRAP_TOKEN=""   # v26.04.1+; surrounding whitespace trimmed from v27.01.1
 export ARC_AUTH_FORCE_BOOTSTRAP=false  # v26.04.1+
 export ARC_AUTH_METRICS_PUBLIC=false   # v27.01.1+
 ```
@@ -75,6 +75,18 @@ By default, Arc generates a random admin token on first start and prints it once
 
 `ARC_AUTH_BOOTSTRAP_TOKEN` lets you set a known token value at deploy time. On first run, Arc uses this value as the initial admin token instead of generating a random one. On subsequent restarts, it is a no-op — the existing token is preserved.
 
+Arc installs the value only into an auth database that has no tokens yet. From v27.01.1, when the database already has tokens, a start with the value set says what happened:
+
+- If the value is already a valid token, nothing is logged at the default level. This is the normal restart.
+- If it is not one of the tokens, Arc logs a warning that it was not installed, so requests with it get `401`. To add it, set `ARC_AUTH_FORCE_BOOTSTRAP=true` for one start (see [Recovery](#recovery-when-the-admin-token-is-lost)). If a token named `arc-recovery` already exists, delete it first: a forced start adds nothing while it exists.
+- If it matches a revoked or expired token, Arc logs a warning saying so; a start with `ARC_AUTH_FORCE_BOOTSTRAP=true` adds it again as a new recovery token. If the revoked or expired token is `arc-recovery` itself, delete it first: a forced start adds nothing while it exists.
+- If the auth database cannot be read to check, Arc logs a warning that the value was not installed and could not be checked.
+- On an Arc Enterprise cluster, a node cannot check the value exactly, so it logs at `INFO` that the cluster already has an admin token and the value was not installed, with the same advice. Expect that line on the other nodes at first boot, and on every node at later starts; it does not mean anything is wrong.
+
+Earlier releases logged this at debug level only, so a value set or changed on a populated database got `401` with nothing saying why.
+
+From v27.01.1, Arc does not print a token you configured. The startup banner reads `INITIAL ADMIN TOKEN INSTALLED FROM CONFIGURATION` and leaves the value out; Arc prints the value only for a token it generated. Earlier releases printed the configured value to stderr each time they installed it, which on a deployment whose auth database is not persistent (a container with an ephemeral disk) is every start. If logs from those releases were kept or shipped elsewhere, treat the value as exposed: create a new admin token, revoke the old one, and change or remove `ARC_AUTH_BOOTSTRAP_TOKEN` (a database that is not persistent installs the old value again at the next start).
+
 ```bash
 export ARC_AUTH_BOOTSTRAP_TOKEN="your-secret-token-value-at-least-32-chars"
 ```
@@ -84,8 +96,21 @@ This is especially useful for:
 - **Reproducible environments** — staging and production can use different known tokens set consistently at deploy time
 
 <Callout type="warn" title="Minimum length">
-Token values must be at least 32 characters. Values are stored as bcrypt hashes — the plaintext never persists to disk.
+Token values must be at least 32 bytes (32 ASCII characters; `openssl rand -hex 32` gives 64 and `openssl rand -base64 32` gives 44, both enough). Values are stored as bcrypt hashes — the plaintext never persists to disk.
+
+From v27.01.1, with auth enabled, a shorter `ARC_AUTH_BOOTSTRAP_TOKEN` stops Arc at startup with exit code 1 and `Failed to load config: auth.bootstrap_token (ARC_AUTH_BOOTSTRAP_TOKEN) is N bytes after surrounding whitespace is removed; it must be at least 32. ...`. The message never includes the value. On Kubernetes the pod goes into `CrashLoopBackOff`. Earlier releases logged `Failed to create initial admin token` at every start and kept running: a new install had no admin token and answered `401` to every request. Such a value was never installed, so on upgrade remove it, or replace it with a value of 32 bytes or more.
 </Callout>
+
+#### Surrounding whitespace (v27.01.1+)
+
+From v27.01.1, Arc removes leading and trailing whitespace from `auth.bootstrap_token` / `ARC_AUTH_BOOTSTRAP_TOKEN` when it loads the configuration, from the environment or from `arc.toml`. This catches the usual trailing newline of a token file made with `openssl rand -hex 32 > token` and loaded into a Kubernetes Secret with `--from-file`. Whitespace inside the value is kept. The trimming applies to the first admin token and to the recovery token added with `ARC_AUTH_FORCE_BOOTSTRAP`.
+
+- When trimming changed the value, Arc logs a warning at startup. The warning never includes the value.
+- With `auth.enabled = true`, a value that is only whitespace stops Arc at startup with an error, instead of Arc generating a random admin token.
+- The 32-byte minimum applies to the trimmed value, so a 31-character token followed by a newline stops Arc at startup (see [Minimum length](#pre-configured-bootstrap-token)).
+- During a rolling upgrade of a cluster that has never created its first admin token, a node still on an earlier release can create it with the untrimmed value. Upgrade every node before the first boot, or check that the token works afterwards.
+
+Earlier releases stored the value exactly as given, so a bootstrap token with a trailing newline became a token that no `Authorization` or `x-api-key` header can carry: every request got `401`. Upgrading does not change tokens already stored; see [Recovering a token stored with a trailing newline](#recovering-a-token-stored-with-a-trailing-newline).
 
 ### Recovery when the admin token is lost
 
@@ -98,13 +123,48 @@ export ARC_AUTH_FORCE_BOOTSTRAP=true
 
 Existing tokens are preserved so that if the recovery token was injected by a bad actor, any legitimate admin still has their token and can revoke it immediately via the API.
 
+The startup banner reads `RECOVERY TOKEN ADDED - EXISTING TOKENS PRESERVED`. From v27.01.1 it does not include the value, since you configured it; earlier releases printed it.
+
 After recovering access:
 1. Use the API to review and revoke any tokens you no longer need
 2. Remove `ARC_AUTH_FORCE_BOOTSTRAP` from your deployment configuration
 
-<Callout type="idea" title="Idempotent on restart">
-If Arc restarts with `ARC_AUTH_FORCE_BOOTSTRAP=true` and the `arc-recovery` token already exists, it is a no-op. You still hold the token value you provided.
+`ARC_AUTH_FORCE_BOOTSTRAP` acts only together with `ARC_AUTH_BOOTSTRAP_TOKEN`. Set alone, it makes Arc generate an admin token only when the auth database has no tokens (a first run, with the `FIRST RUN` banner), and otherwise does nothing; from v27.01.1 Arc logs a warning about it when it loads the configuration.
+
+<Callout type="idea" title="Restarting with the flag still set">
+The recovery token is always named `arc-recovery`, and the name is unique. If Arc restarts with `ARC_AUTH_FORCE_BOOTSTRAP=true` and `arc-recovery` already exists:
+
+- If the value is already a valid token, the restart is a no-op.
+- If `arc-recovery` holds another value, or holds this value but is revoked or expired, nothing is added and requests with the value get `401`. From v27.01.1 Arc logs a warning that says so; earlier releases logged `Recovery token already exists` either way.
+- On an Arc Enterprise cluster, Arc logs that nothing was added without checking the value.
+
+To add the value, **delete** `arc-recovery` (revoking only disables it, and the name stays taken), then start once more with the flag. With an admin token, delete it through the API: `DELETE /api/v1/auth/tokens/<id>`. Without one, on a standalone Arc, stop Arc and delete the row from the auth database (`auth.db_path`; in Docker and the Helm chart it is `arc.db` on the volume mounted at `/app/data`). The Arc image has no `sqlite3`, so open the file from the host or from a helper container on the same volume, then start with the flag:
+
+```bash
+sqlite3 <data-dir>/arc.db "PRAGMA foreign_keys=ON; DELETE FROM api_tokens WHERE name = 'arc-recovery';"
+```
+
+On a cluster, delete it through the API with any admin token (add `?node=<node_id>` if the answer is `409` with `node_local_token`); without one, contact support.
 </Callout>
+
+### Recovering a token stored with a trailing newline
+
+If a release before v27.01.1 stored your bootstrap token with surrounding whitespace (typically a trailing newline from a token file), the token cannot be sent in a header, but the `p` query parameter still accepts it with the whitespace URL-encoded. Read the value from the file with curl's `@file` form, which keeps the trailing newline (`$(cat token-file)` drops it):
+
+```bash
+# Check that the stored token is accepted
+curl -G --data-urlencode "p@token-file" http://localhost:8000/api/v1/auth/verify
+
+# Create a new admin token with it
+curl -X POST --url-query "p@token-file" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "admin-2", "permissions": ["admin"]}' \
+  http://localhost:8000/api/v1/auth/tokens
+```
+
+Use it once to create a new admin token (`--url-query` needs curl 7.87 or later), then [revoke](#revoking-a-token) the old one with the new token.
+
+Restarting with `ARC_AUTH_FORCE_BOOTSTRAP=true` and the token value also adds it, as the `arc-recovery` admin token. If an `arc-recovery` token already exists from an earlier attempt it is not replaced and the restart adds nothing, so delete it first (revoking is not enough; see [Restarting with the flag still set](#recovery-when-the-admin-token-is-lost)).
 
 ## Cluster auth replication (Enterprise)
 
@@ -125,7 +185,7 @@ v26.06.1 routes auth **writes** through the cluster's Raft consensus. Auth **rea
 | Revoke token | Yes |
 | Delete token | Yes |
 | Rotate token (new value, same metadata) | Yes |
-| `EnsureInitialToken` (first-run bootstrap) | Yes — only the Raft leader's proposal lands; other nodes get an "already exists" no-op |
+| `EnsureInitialToken` (first-run bootstrap) | Yes — only the Raft leader's proposal lands; other nodes get an "already exists" no-op (from v27.01.1, with `ARC_AUTH_BOOTSTRAP_TOKEN` set, they log at `INFO` that the value was not installed; expected) |
 | RBAC tables (organizations, teams, roles, measurement permissions, token memberships) | Yes — landed in v26.06.1 alongside Phase A. See [RBAC replication](#rbac-replication-enterprise) below. |
 | Audit log entries | **No — intentionally per-node** (high-volume append-only, no consensus needed) |
 | SSO / OIDC / LDAP | **No — Phase B, separate roadmap item** |
@@ -143,7 +203,7 @@ Before v26.06.1, every cluster node printed its own randomly-generated admin tok
 From v26.06.1, every node still calls `EnsureInitialToken` on boot with its own random plaintext, but only the Raft leader's proposal lands cluster-wide. Followers receive the FSM's `"token name already exists"` rejection from the leader and return an empty plaintext to the caller, so **no banner is emitted on losers**. The losing node's local SQLite still gets the winner's bcrypt hash + prefix via the FSM materialise callback — every node converges on the same admin token.
 
 If you watch a 3-writer + 1-reader cluster boot, expect:
-- 1 `Admin API token:` banner on the Raft leader's stderr
+- 1 `Admin API token:` banner on the Raft leader's stderr (from v27.01.1, with `ARC_AUTH_BOOTSTRAP_TOKEN` set, the banner says the token was installed from configuration and has no `Admin API token:` line)
 - 3 `INFO Deferring initial token bootstrap until cluster Raft proposer is wired (Phase A)` lines during startup (one per node)
 - 1 `INFO Cluster auth state replication enabled — token writes now propagate via Raft` line per node after Raft elects a leader
 
