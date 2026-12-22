@@ -326,6 +326,17 @@ A request with several measurements is buffered one measurement at a time (a Mes
 
 Arc logs each request's drops at Error level (`Line protocol points dropped (partial write)`, or `MessagePack points dropped (partial write)`), one line per measurement, column and reason (up to 10 per request). Before v27.01.1, a row-format MessagePack point of the wrong type failed its whole measurement with a `500`, and some points with two keys in one column were accepted and then made every flush of their buffer fail.
 
+### Timeouts and retries
+
+A client that stops waiting does not cancel its write. Once Arc has read a request, it writes the data whether or not the client is still connected, so a write that timed out on the client side has usually been stored.
+
+A client that resends after a timeout can therefore store the same data twice. Whether compaction later removes the copy depends on the data:
+
+- **Removed:** compaction removes a row when another row is identical in every column. This applies to line protocol with tags, and to MessagePack columnar data sent with [`tag_keys`](/arc/api-reference/overview/#post-apiv1writemsgpack) (v27.01.1+). The resend must carry the same explicit timestamps.
+- **Kept:** lines or rows without a timestamp get a new time when they are resent, so both copies stay. The same is true of data that carries no tag names.
+
+To keep retries safe, send explicit timestamps, and give clients a timeout well above the write latency you normally see.
+
 ## Telegraf
 
 For system and service metrics, use Telegraf's native Arc output plugin. It batches metrics as MessagePack, supports compression, and can collect from hundreds of existing input plugins.
