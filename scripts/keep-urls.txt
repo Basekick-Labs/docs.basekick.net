@@ -64,6 +64,7 @@
 /arc/getting-started/
 /arc/guides/decimal-precision/
 /arc/guides/querying/
+/arc/guides/writing-data/
 /arc/installation/aws-marketplace/
 /arc/installation/docker/
 /arc/installation/kubernetes/

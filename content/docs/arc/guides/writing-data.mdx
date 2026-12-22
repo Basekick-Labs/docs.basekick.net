@@ -300,7 +300,7 @@ func main() {
 
 Arc also supports the InfluxDB 1.x `/write` and InfluxDB 2.x `/api/v2/write` endpoints for compatible clients. See [`POST /write`](/arc/api-reference/overview/#post-write) and [`POST /api/v2/write`](/arc/api-reference/overview/#post-apiv2write) in the API reference for their parameters.
 
-### Partial writes
+## Partial writes
 
 A line-protocol request, or a MessagePack request in [row format](/arc/api-reference/overview/#post-apiv1writemsgpack), is written point by point: a point that cannot be stored is dropped, the other points in the request are written, and the response is `400` with `partial write: N points dropped: ...`, naming each measurement, column and reason (v27.01.1+, as InfluxDB does). A point is dropped when:
 
@@ -309,7 +309,7 @@ A line-protocol request, or a MessagePack request in [row format](/arc/api-refer
 - **Two of its keys land in one column.** A field named like one of the point's tags is stored as `<name>_value`, so a point with a tag `host`, a field `host` and a field `host_value` gives one column two values.
 - **Its measurement is refused for its content while the request is written.** A column that another write changed between string and binary after the request was checked, or a column name that cannot be stored, drops that measurement's points; the other measurements are written (v27.01.1+). Before, the request stopped there with a `400` that read as if nothing had been written.
 
-#### A write that stops part-way
+### A write that stops part-way
 
 A request with several measurements is buffered one measurement at a time (a MessagePack batch, one record at a time). If a later one fails after earlier ones were buffered (schema churn on the measurement, a node shutting down, a WAL entry that could not be made durable), Arc answers `500` with what was written (v27.01.1+):
 
@@ -322,9 +322,26 @@ A request with several measurements is buffered one measurement at a time (a Mes
 }
 ```
 
-`points_dropped` and `dropped` are added when points were also left out for good. The answer has no `Retry-After` and no `X-Arc-Ingest-*` header: those mean nothing was written. The measurements not in `written_measurements` were not stored, so resend only those. Telegraf and the InfluxDB clients resend the whole request on any `5xx`, which stores the written measurements twice; compaction collapses rows identical in every column, so timestamped lines converge, but lines without a timestamp get a new time on the resend and stay duplicated. Before v27.01.1 such a request was answered `503` with `Retry-After`, as if nothing had been written. A failure before anything was buffered keeps its usual answer.
+`points_dropped` and `dropped` are added when points were also left out for good. The answer has no `Retry-After` and no `X-Arc-Ingest-*` header: those mean nothing was written. The measurements not in `written_measurements` were not stored, so resend only those. Telegraf and the InfluxDB clients resend the whole request on any `5xx`, which stores the written measurements twice; see [Timeouts and retries](#timeouts-and-retries) for when compaction removes the copy. Before v27.01.1 such a request was answered `503` with `Retry-After`, as if nothing had been written. A failure before anything was buffered keeps its usual answer.
 
 Arc logs each request's drops at Error level (`Line protocol points dropped (partial write)`, or `MessagePack points dropped (partial write)`), one line per measurement, column and reason (up to 10 per request). Before v27.01.1, a row-format MessagePack point of the wrong type failed its whole measurement with a `500`, and some points with two keys in one column were accepted and then made every flush of their buffer fail.
+
+## Timeouts and retries
+
+A client that stops waiting does not cancel its write. Arc reads the whole request body before it writes anything. From then on it writes the data whether or not the client is still connected, so a write that timed out after its body was sent is stored unless it fails for another reason.
+
+A client that resends after a timeout stores the data a second time, and queries return both copies until compaction runs. Compaction removes a row only when another row in the same compaction batch is identical in every column, and only for data written with tag names:
+
+- **Copy removed:** timestamped data sent with its tags.
+  - Line protocol, and MessagePack in row format.
+  - MessagePack columnar with [`tag_keys`](/arc/api-reference/overview/#post-apiv1writemsgpack) (v27.01.1+).
+- **Both copies can stay:**
+  - Lines or rows without a timestamp, which get a new time when they are resent.
+  - A measurement written without tag names. This includes Telegraf's Arc output, which sends MessagePack columnar without `tag_keys`.
+  - A tag name with a character other than letters, digits, `_` and `-`, such as `service.name`. Compaction skips deduplication for files that carry one.
+  - A copy that compaction does not merge with the original. One case is a resend into a day that already has its daily file and is older than `compaction.daily_skip_file_age_check_days` (default 7).
+
+To keep retries safe, send explicit timestamps and tag names.
 
 ## Telegraf
 
